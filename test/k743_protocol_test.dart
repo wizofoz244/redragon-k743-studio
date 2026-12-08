@@ -1,0 +1,170 @@
+import 'dart:typed_data';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:redragon_k743_studio/protocol/k743_constants.dart';
+import 'package:redragon_k743_studio/protocol/k743_layout.dart';
+import 'package:redragon_k743_studio/protocol/k743_protocol.dart';
+import 'package:redragon_k743_studio/protocol/k743_transport.dart';
+
+void main() {
+  group('K743Protocol', () {
+    late MockK743Transport mock;
+    late K743Protocol proto;
+
+    setUp(() async {
+      mock = MockK743Transport();
+      await mock.connect();
+      proto = K743Protocol(mock, ioDelay: Duration.zero);
+    });
+
+    tearDown(() {
+      mock.dispose();
+    });
+
+    test('verifyPassword matches expected 6-byte Psd [6,0,0,0,0,52]', () async {
+      final psd = await proto.getPassword();
+      expect(psd, [6, 0, 0, 0, 0, 52]);
+      expect(await proto.verifyPassword(), isTrue);
+    });
+
+    test('buildClockPayload packs LE year and Sunday=0 dayOfWeek', () {
+      // 2026-12-06 is a Sunday (weekday == 7 -> 7 % 7 == 0)
+      final sunday = DateTime(2026, 12, 6, 17, 45, 30);
+      final payload = K743Protocol.buildClockPayload(sunday);
+      expect(payload.length, 14);
+      expect(payload[0], 0); // cpu
+      expect(payload[1], 0); // volume
+      expect(payload[2], 0); // flag
+      expect(payload[3], 2026 & 0xFF);
+      expect(payload[4], (2026 >> 8) & 0xFF);
+      expect(payload[5], 12);
+      expect(payload[6], 6);
+      expect(payload[7], 17);
+      expect(payload[8], 45);
+      expect(payload[9], 30);
+      expect(payload[10], 0); // Sunday = 0
+      expect(payload.sublist(11), [0, 0, 0]);
+    });
+
+    test('syncClock sends 14-byte payload over cmd 0x0B', () async {
+      final t = DateTime(2026, 12, 8, 9, 15, 22);
+      await proto.syncClock(t);
+      expect(mock.lastSyncedClock, t);
+      expect(mock.lastClockPayload?.length, 14);
+      expect(mock.lastClockPayload?[10], 2); // Tuesday = 2
+    });
+
+    test('AccessData chunks >512B payloads into multiple packets cleanly', () {
+      final p0 = K743Protocol.buildFeaturePacket(
+        cmd: K743Constants.cmdLedRgbTab,
+        subCmd: 0,
+        totalPackets: 2,
+        packetIndex: 0,
+        chunk: Uint8List(512),
+      );
+      expect(p0.length, 520);
+      expect(p0[0], 0x09);
+      expect(p0[1], 0x0A);
+      expect(p0[4], 2);
+      expect(p0[5], 0);
+      expect(p0[6], 0x00);
+      expect(p0[7], 0x02); // 512 LE
+    });
+
+    test('GetLED / SetLED preserves untouched bytes and enforces 0x5A 0xA5 footer',
+        () async {
+      final led = await proto.getLedConfig();
+      led.rawBuffer[0x40] = 0xAB; // simulate unknown firmware byte
+      led.hwMode = 3; // Breathing
+      led.brightnessLevel = 4; // HW 20
+      led.speedLevel = 1;
+      led.colorSlot = 2;
+      led.sleepMinutes = 30;
+
+      await proto.setLedConfig(led);
+      final reloaded = await proto.getLedConfig();
+      expect(reloaded.rawBuffer[0x40], 0xAB);
+      expect(reloaded.hwMode, 3);
+      expect(reloaded.brightnessLevel, 4);
+      expect(reloaded.speedLevel, 1);
+      expect(reloaded.colorSlot, 2);
+      expect(reloaded.sleepMinutes, 30);
+      expect(reloaded.rawBuffer[0x7E], 0x5A);
+      expect(reloaded.rawBuffer[0x7F], 0xA5);
+      expect(reloaded.rawBuffer[0x53 + 2 * 3], 20);
+      expect(reloaded.rawBuffer[0x54 + 2 * 3], (1 << 4) | 2);
+    });
+
+    test('SetGame writes planar R/G/B buffers at offsets 0, 126, 252', () async {
+      await proto.setPerKeyRgb({0: 0x112233, 96: 0xAABBCC});
+      final raw = await proto.getPerKeyRgb();
+      expect(raw.length, 378);
+      expect(raw[0], 0x11);
+      expect(raw[126], 0x22);
+      expect(raw[252], 0x33);
+      expect(raw[96], 0xAA);
+      expect(raw[126 + 96], 0xBB);
+      expect(raw[252 + 96], 0xCC);
+    });
+
+    test('SetMatrix encodes standard & media keys and writes 00 00 5A A5 footer',
+        () async {
+      final layer = await proto.getMatrixLayer(1);
+      final std = K743Protocol.encodeStandardKey(hidUsage: 0x06, modifierMask: 0x01); // LCtrl+C
+      final media = K743Protocol.encodeMediaKey(0x00CD); // Play/Pause
+      K743Protocol.writeMatrixEntry(layer, 0, std);
+      K743Protocol.writeMatrixEntry(layer, 96, media);
+
+      await proto.setMatrixLayer(1, layer);
+      final readBack = await proto.getMatrixLayer(1);
+      expect(K743Layout.describeKeycode4(K743Protocol.readMatrixEntry(readBack, 0)), 'LCtrl+C');
+      expect(K743Layout.describeKeycode4(K743Protocol.readMatrixEntry(readBack, 96)), 'Play/Pause');
+      expect(readBack.sublist(508, 512), [0x00, 0x00, 0x5A, 0xA5]);
+    });
+
+    test('uploadScreenAnimation streams 127 chunks/frame and commits via 0x0D',
+        () async {
+      final frame0 = Uint8List(K743Constants.screenFrameBytes);
+      frame0[0] = 0xF8;
+      frame0[1] = 0x00;
+      frame0[64798] = 0x00;
+      frame0[64799] = 0x1F;
+
+      var lastSent = 0;
+      var lastTotal = 0;
+      final ok = await proto.uploadScreenAnimation(
+        [frame0],
+        delayMs: 100,
+        onProgress: (sent, total, _) {
+          lastSent = sent;
+          lastTotal = total;
+        },
+      );
+      expect(ok, isTrue);
+      expect(lastTotal, 127);
+      expect(lastSent, 127);
+      expect(mock.gifStartCount, 1);
+      expect(mock.gifCommitCount, 1);
+      expect(mock.sentFrames.length, 1);
+      expect(mock.sentFrames[0][0], 0xF8);
+      expect(mock.sentFrames[0][64799], 0x1F);
+    });
+
+    test('uploadScreenAnimation supports mid-transfer cancellation (0x80)',
+        () async {
+      final frame = Uint8List(K743Constants.screenFrameBytes);
+      final token = CancelToken();
+      final ok = await proto.uploadScreenAnimation(
+        [frame],
+        delayMs: 80,
+        cancelToken: token,
+        onProgress: (sent, _, _) {
+          if (sent == 5) token.cancel();
+        },
+      );
+      expect(ok, isFalse);
+      expect(mock.gifStartCount, 1);
+      expect(mock.gifCancelCount, 1);
+      expect(mock.gifCommitCount, 0);
+    });
+  });
+}

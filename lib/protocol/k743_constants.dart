@@ -1,0 +1,74 @@
+/// Hardware and protocol constants for the Redragon K743SP-PRO-RGB (Fw=26 / CDevG5KB).
+class K743Constants {
+  K743Constants._();
+
+  static const String modelName = 'Redragon K743-RGB-PRO';
+  static const int firmwareId = 26;
+
+  // USB Vendor and Product IDs
+  static const int vendorId = 0x258A;
+  static const int wiredProductId = 0x019D;
+  static const int wirelessProductId = 0x0150;
+
+  // Vendor HID Collection
+  static const int hidUsagePage = 0xFF02;
+  static const int hidUsagePrimary = 0x0002;
+  static const int hidUsageSecondary = 0x0001;
+
+  // HID Report dimensions
+  static const int reportId = 0x09;
+  static const int featureReportLength = 520; // 0x208 including Report ID
+  static const int featureHeaderLength = 8;
+  static const int featurePayloadMax = 512; // 0x200
+  static const int inputReportLength = 8;
+
+  // Expected 6-byte hardware password (Psd=6,0,0,0,0,52)
+  static const List<int> expectedPassword = [6, 0, 0, 0, 0, 52];
+
+  // Magic footer bytes
+  static const int magicByte0 = 0x5A;
+  static const int magicByte1 = 0xA5;
+
+  // TFT Screen specs
+  static const int screenWidth = 240;
+  static const int screenHeight = 135;
+  static const int screenFrameBytes = screenWidth * screenHeight * 2; // 64,800
+  static const int screenMaxFrames = 80;
+  static const int screenChunksPerFrame =
+      (screenFrameBytes + featurePayloadMax - 1) ~/ featurePayloadMax; // 127
+
+  // Command IDs (Write; Read uses cmd | 0x80)
+  static const int cmdPassword = 0x02;
+  static const int cmdMatrix = 0x03;
+  static const int cmdLed = 0x04;
+  static const int cmdMacro = 0x05;
+  static const int cmdGameRgb = 0x06;
+  static const int cmdRealData = 0x08;
+  static const int cmdLedRgbTab = 0x0A;
+  static const int cmdScreenParam = 0x0B; // Clock / date / system telemetry
+  static const int cmdScreenPage = 0x0C;
+  static const int cmdGifParam = 0x0D;
+  static const int cmdReset = 0x11;
+
+  // Input Report ACK identifiers
+  static const int inputAckCmd = 0x0A;
+
+  // Buffer lengths
+  static const int ledConfigLength = 128; // 0x80
+  static const int ledRgbTabLength = 512; // 0x200 (420 bytes RGB + zero pad + 5A A5)
+  static const int ledRgbTabDataLength = 420; // 20 modes * 7 slots * 3 bytes
+  static const int gameRgbLength = 378; // 3 * 126 planar R/G/B
+  static const int gameRgbPlaneLength = 126; // 0x7E
+  static const int matrixLayerLength = 512; // 0x200 (128 * 4-byte entries)
+  static const int matrixEntryCount = 128;
+  static const int layerCount = 4;
+
+  // Brightness & speed hardware lookup tables (KB.ini)
+  static const List<int> brightnessHwValues = [0, 4, 8, 16, 20, 24];
+  static const List<int> speedHwValues = [0, 1, 2, 3, 4];
+  static const List<int> sleepMinutePresets = [0, 1, 3, 5, 10, 30, 60, 180];
+
+  // Key layout dimensions
+  static const int keyCount = 85;
+  static const int maxMatrixIndex = 125;
+}

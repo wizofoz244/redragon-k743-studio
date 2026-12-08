@@ -1,0 +1,580 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'k743_constants.dart';
+import 'k743_transport.dart';
+
+class CancelToken {
+  bool _cancelled = false;
+  bool get isCancelled => _cancelled;
+  void cancel() => _cancelled = true;
+}
+
+class K743LedState {
+  K743LedState({
+    required this.rawBuffer,
+    required this.hwMode,
+    required this.colorSlot,
+    required this.brightnessLevel,
+    required this.speedLevel,
+    required this.debounceLevel,
+    required this.tapDelay,
+    required this.sleepMinutes,
+  });
+
+  final Uint8List rawBuffer;
+  int hwMode;
+  int colorSlot; // 0..6, or 7 = rainbow/random
+  int brightnessLevel; // 0..5 UI index
+  int speedLevel; // 0..4 UI index
+  int debounceLevel;
+  int tapDelay;
+  int sleepMinutes;
+
+  factory K743LedState.fromRaw(Uint8List raw) {
+    final hwMode = raw[0x21];
+    final colorSlot = raw[0x22] & 0x0F;
+    final hwBright = raw[0x23];
+    final hwSpeed = raw[0x24];
+
+    var brightIdx = K743Constants.brightnessHwValues.indexOf(hwBright);
+    if (brightIdx < 0) {
+      brightIdx = 3;
+      var bestDist = 999;
+      for (var i = 0; i < K743Constants.brightnessHwValues.length; i++) {
+        final d = (K743Constants.brightnessHwValues[i] - hwBright).abs();
+        if (d < bestDist) {
+          bestDist = d;
+          brightIdx = i;
+        }
+      }
+    }
+
+    final speedIdx = hwSpeed.clamp(0, K743Constants.speedHwValues.length - 1);
+
+    return K743LedState(
+      rawBuffer: Uint8List.fromList(raw),
+      hwMode: hwMode == 0 ? 5 : hwMode,
+      colorSlot: colorSlot.clamp(0, 7),
+      brightnessLevel: brightIdx,
+      speedLevel: speedIdx,
+      debounceLevel: raw[0x02],
+      tapDelay: raw[0x08],
+      sleepMinutes: raw[0x09],
+    );
+  }
+
+  /// Applies edits onto a copy of [rawBuffer] (Read-Modify-Write) with magic footer.
+  Uint8List toRawBuffer() {
+    final out = Uint8List.fromList(rawBuffer);
+    final brightHw = K743Constants.brightnessHwValues[
+        brightnessLevel.clamp(0, K743Constants.brightnessHwValues.length - 1)];
+    final speedHw = K743Constants.speedHwValues[
+        speedLevel.clamp(0, K743Constants.speedHwValues.length - 1)];
+
+    out[0x02] = debounceLevel & 0xFF;
+    out[0x03] = debounceLevel & 0xFF;
+    out[0x05] = 0x00;
+    out[0x08] = tapDelay & 0xFF;
+    out[0x09] = sleepMinutes & 0xFF;
+
+    out[0x21] = hwMode & 0xFF;
+    out[0x22] = colorSlot & 0x0F;
+    out[0x23] = brightHw & 0xFF;
+    out[0x24] = speedHw & 0xFF;
+
+    final modeOffset = 0x53 + 2 * hwMode;
+    if (modeOffset >= 0 && modeOffset + 1 < 0x7E) {
+      out[modeOffset] = brightHw & 0xFF;
+      out[modeOffset + 1] = ((speedHw & 0x0F) << 4) | (colorSlot & 0x0F);
+    }
+
+    out[0x7E] = K743Constants.magicByte0;
+    out[0x7F] = K743Constants.magicByte1;
+    return out;
+  }
+}
+
+/// High-level K743SP-PRO-RGB (Fw=26 / CDevG5KB) protocol client.
+class K743Protocol {
+  K743Protocol(
+    this.transport, {
+    this.ioDelay = const Duration(milliseconds: 20),
+    this.ackTimeout = const Duration(seconds: 8),
+  });
+
+  final K743Transport transport;
+  final Duration ioDelay;
+  final Duration ackTimeout;
+
+  static Uint8List buildFeaturePacket({
+    required int cmd,
+    required int subCmd,
+    required int totalPackets,
+    required int packetIndex,
+    required Uint8List chunk,
+    int byte3 = 0x00,
+  }) {
+    final pkt = Uint8List(K743Constants.featureReportLength);
+    pkt[0] = K743Constants.reportId;
+    pkt[1] = cmd & 0xFF;
+    pkt[2] = subCmd & 0xFF;
+    pkt[3] = byte3 & 0xFF;
+    pkt[4] = totalPackets & 0xFF;
+    pkt[5] = packetIndex & 0xFF;
+    pkt[6] = chunk.length & 0xFF;
+    pkt[7] = (chunk.length >> 8) & 0xFF;
+    for (var i = 0; i < chunk.length && i < K743Constants.featurePayloadMax; i++) {
+      pkt[8 + i] = chunk[i];
+    }
+    return pkt;
+  }
+
+  Future<void> _sendWithRetry(Uint8List packet) async {
+    Object? lastError;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        await transport.sendFeatureReport(K743Constants.reportId, packet);
+        return;
+      } catch (e) {
+        lastError = e;
+        if (attempt < 2) {
+          await Future<void>.delayed(const Duration(milliseconds: 70));
+        }
+      }
+    }
+    throw StateError('Feature report send failed after 3 attempts: $lastError');
+  }
+
+  Future<void> writeData({
+    required int cmd,
+    required int subCmd,
+    required Uint8List data,
+  }) async {
+    final totalPackets = data.isEmpty
+        ? 1
+        : (data.length + K743Constants.featurePayloadMax - 1) ~/
+            K743Constants.featurePayloadMax;
+
+    for (var i = 0; i < totalPackets; i++) {
+      final start = i * K743Constants.featurePayloadMax;
+      final end = (start + K743Constants.featurePayloadMax).clamp(0, data.length);
+      final chunk = data.sublist(start, end);
+      if (ioDelay > Duration.zero) await Future<void>.delayed(ioDelay);
+      final pkt = buildFeaturePacket(
+        cmd: cmd,
+        subCmd: subCmd,
+        totalPackets: totalPackets,
+        packetIndex: i,
+        chunk: chunk,
+      );
+      await _sendWithRetry(pkt);
+    }
+  }
+
+  Future<Uint8List> readData({
+    required int cmd,
+    required int subCmd,
+    required int length,
+  }) async {
+    final out = Uint8List(length);
+    final totalPackets = length == 0
+        ? 1
+        : (length + K743Constants.featurePayloadMax - 1) ~/
+            K743Constants.featurePayloadMax;
+
+    for (var i = 0; i < totalPackets; i++) {
+      final start = i * K743Constants.featurePayloadMax;
+      final chunkLen = (length - start).clamp(0, K743Constants.featurePayloadMax);
+      if (ioDelay > Duration.zero) await Future<void>.delayed(ioDelay);
+
+      final req = Uint8List(K743Constants.featureReportLength);
+      req[0] = K743Constants.reportId;
+      req[1] = (cmd | 0x80) & 0xFF;
+      req[2] = subCmd & 0xFF;
+      req[3] = 0x00;
+      req[4] = totalPackets & 0xFF;
+      req[5] = i & 0xFF;
+      req[6] = chunkLen & 0xFF;
+      req[7] = (chunkLen >> 8) & 0xFF;
+
+      await _sendWithRetry(req);
+      if (ioDelay > Duration.zero) await Future<void>.delayed(ioDelay);
+      final resp = await transport.receiveFeatureReport(K743Constants.reportId);
+      for (var k = 0; k < chunkLen && 8 + k < resp.length; k++) {
+        out[start + k] = resp[8 + k];
+      }
+    }
+    return out;
+  }
+
+  Future<List<int>> getPassword() async {
+    return readData(
+      cmd: K743Constants.cmdPassword,
+      subCmd: 0x01,
+      length: 6,
+    );
+  }
+
+  Future<bool> verifyPassword() async {
+    final psd = await getPassword();
+    if (psd.length != K743Constants.expectedPassword.length) return false;
+    for (var i = 0; i < psd.length; i++) {
+      if (psd[i] != K743Constants.expectedPassword[i]) return false;
+    }
+    return true;
+  }
+
+  /// Builds the 14-byte clock & telemetry payload for cmd 0x0B.
+  static Uint8List buildClockPayload(
+    DateTime dt, {
+    int cpuUsage = 0,
+    int volume = 0,
+    int flag = 0,
+  }) {
+    final out = Uint8List(14);
+    out[0] = cpuUsage.clamp(0, 100);
+    out[1] = volume.clamp(0, 100);
+    out[2] = flag & 0xFF;
+    out[3] = dt.year & 0xFF;
+    out[4] = (dt.year >> 8) & 0xFF;
+    out[5] = dt.month & 0xFF;
+    out[6] = dt.day & 0xFF;
+    out[7] = dt.hour & 0xFF;
+    out[8] = dt.minute & 0xFF;
+    out[9] = dt.second & 0xFF;
+    out[10] = dt.weekday % 7; // 0=Sunday .. 6=Saturday
+    return out;
+  }
+
+  Future<void> syncClock([DateTime? now]) async {
+    final payload = buildClockPayload(now ?? DateTime.now());
+    await writeData(
+      cmd: K743Constants.cmdScreenParam,
+      subCmd: 0x00,
+      data: payload,
+    );
+  }
+
+  Future<K743LedState> getLedConfig() async {
+    for (var attempt = 0; attempt < 5; attempt++) {
+      final buf = await readData(
+        cmd: K743Constants.cmdLed,
+        subCmd: 0x00,
+        length: K743Constants.ledConfigLength,
+      );
+      if (buf.length == K743Constants.ledConfigLength &&
+          buf[0x7E] == K743Constants.magicByte0 &&
+          buf[0x7F] == K743Constants.magicByte1) {
+        return K743LedState.fromRaw(buf);
+      }
+      if (attempt < 4) {
+        await Future<void>.delayed(
+          ioDelay == Duration.zero
+              ? Duration.zero
+              : const Duration(milliseconds: 100),
+        );
+      }
+    }
+    throw StateError('GetLED failed magic footer validation (0x5A 0xA5)');
+  }
+
+  Future<void> setLedConfig(K743LedState state) async {
+    final raw = state.toRawBuffer();
+    await writeData(
+      cmd: K743Constants.cmdLed,
+      subCmd: 0x00,
+      data: raw,
+    );
+  }
+
+  Future<Uint8List> getRgbTable() async {
+    return readData(
+      cmd: K743Constants.cmdLedRgbTab,
+      subCmd: 0x00,
+      length: K743Constants.ledRgbTabLength,
+    );
+  }
+
+  Future<void> setRgbTable(Uint8List rgb420Or512) async {
+    final buf = Uint8List(K743Constants.ledRgbTabLength);
+    final copyLen = rgb420Or512.length.clamp(0, K743Constants.ledRgbTabDataLength);
+    for (var i = 0; i < copyLen; i++) {
+      buf[i] = rgb420Or512[i];
+    }
+    buf[0x1FE] = K743Constants.magicByte0;
+    buf[0x1FF] = K743Constants.magicByte1;
+    await writeData(
+      cmd: K743Constants.cmdLedRgbTab,
+      subCmd: 0x00,
+      data: buf,
+    );
+  }
+
+  Future<Uint8List> getPerKeyRgb() async {
+    return readData(
+      cmd: K743Constants.cmdGameRgb,
+      subCmd: 0x00,
+      length: K743Constants.gameRgbLength,
+    );
+  }
+
+  /// Packs per-key RGB map (matrixIndex -> 0xRRGGBB) into 378 planar bytes and writes cmd 0x06.
+  Future<void> setPerKeyRgb(Map<int, int> keyColors) async {
+    final buf = Uint8List(K743Constants.gameRgbLength);
+    for (final entry in keyColors.entries) {
+      final idx = entry.key;
+      if (idx < 0 || idx >= K743Constants.gameRgbPlaneLength) continue;
+      final argb = entry.value;
+      buf[idx] = (argb >> 16) & 0xFF;
+      buf[K743Constants.gameRgbPlaneLength + idx] = (argb >> 8) & 0xFF;
+      buf[K743Constants.gameRgbPlaneLength * 2 + idx] = argb & 0xFF;
+    }
+    await writeData(
+      cmd: K743Constants.cmdGameRgb,
+      subCmd: 0x00,
+      data: buf,
+    );
+  }
+
+  Future<Uint8List> getMatrixLayer(int layer) async {
+    if (layer < 0 || layer >= K743Constants.layerCount) {
+      throw ArgumentError.value(layer, 'layer');
+    }
+    return readData(
+      cmd: K743Constants.cmdMatrix,
+      subCmd: layer,
+      length: K743Constants.matrixLayerLength,
+    );
+  }
+
+  Future<void> setMatrixLayer(int layer, Uint8List layer512) async {
+    if (layer < 0 || layer >= K743Constants.layerCount) {
+      throw ArgumentError.value(layer, 'layer');
+    }
+    final buf = Uint8List(K743Constants.matrixLayerLength);
+    final copyLen = layer512.length.clamp(0, K743Constants.matrixLayerLength - 4);
+    for (var i = 0; i < copyLen; i++) {
+      buf[i] = layer512[i];
+    }
+    buf[508] = 0x00;
+    buf[509] = 0x00;
+    buf[510] = K743Constants.magicByte0;
+    buf[511] = K743Constants.magicByte1;
+    await writeData(
+      cmd: K743Constants.cmdMatrix,
+      subCmd: layer,
+      data: buf,
+    );
+  }
+
+  static int encodeStandardKey({required int hidUsage, int modifierMask = 0}) {
+    // [0x00, mod, 0x00, hidUsage] stored little-endian in uint32
+    return ((hidUsage & 0xFF) << 24) | ((modifierMask & 0xFF) << 8);
+  }
+
+  static int encodeMediaKey(int usage16) {
+    // [0x02, 0x00, usageHi, usageLo]
+    final hi = (usage16 >> 8) & 0xFF;
+    final lo = usage16 & 0xFF;
+    return (lo << 24) | (hi << 16) | 0x02;
+  }
+
+  static int encodeFnKey(int fnIndex) {
+    return ((fnIndex & 0xFF) << 8) | 0x0D;
+  }
+
+  static int readMatrixEntry(Uint8List layerBuf, int matrixIndex) {
+    final off = matrixIndex * 4;
+    if (off + 3 >= layerBuf.length) return 0;
+    return layerBuf[off] |
+        (layerBuf[off + 1] << 8) |
+        (layerBuf[off + 2] << 16) |
+        (layerBuf[off + 3] << 24);
+  }
+
+  static void writeMatrixEntry(Uint8List layerBuf, int matrixIndex, int raw32) {
+    final off = matrixIndex * 4;
+    if (off + 3 >= layerBuf.length) return;
+    layerBuf[off] = raw32 & 0xFF;
+    layerBuf[off + 1] = (raw32 >> 8) & 0xFF;
+    layerBuf[off + 2] = (raw32 >> 16) & 0xFF;
+    layerBuf[off + 3] = (raw32 >> 24) & 0xFF;
+  }
+
+  static Uint8List buildGifParamPayload({
+    required int flagByte,
+    required int frameCount,
+    required int delayMs,
+  }) {
+    return Uint8List.fromList([
+      flagByte & 0xFF,
+      frameCount & 0xFF,
+      (frameCount >> 8) & 0xFF,
+      delayMs & 0xFF,
+      (delayMs >> 8) & 0xFF,
+    ]);
+  }
+
+  Future<Uint8List?> _waitForAck({int? expectedChunkIdx}) async {
+    try {
+      return await transport.inputReports
+          .where((ack) {
+            if (ack.length < 5) return false;
+            if (ack[1] != K743Constants.inputAckCmd || ack[3] == 0) {
+              return false;
+            }
+            if (expectedChunkIdx != null &&
+                ack[4] != (expectedChunkIdx & 0xFF)) {
+              return false;
+            }
+            return true;
+          })
+          .first
+          .timeout(ackTimeout);
+    } on TimeoutException {
+      return null;
+    }
+  }
+
+  /// Streams 1..80 Big-Endian RGB565 frames (240x135) via 0x0D + 0x0C with ACK handshakes.
+  Future<bool> uploadScreenAnimation(
+    List<Uint8List> framesRgb565Be, {
+    required int delayMs,
+    int gifIndex = 0,
+    void Function(int sentChunks, int totalChunks, int currentFrame)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    if (framesRgb565Be.isEmpty ||
+        framesRgb565Be.length > K743Constants.screenMaxFrames) {
+      throw ArgumentError(
+        'Frame count must be 1..${K743Constants.screenMaxFrames}',
+      );
+    }
+    for (final f in framesRgb565Be) {
+      if (f.length != K743Constants.screenFrameBytes) {
+        throw ArgumentError(
+          'Each frame must be ${K743Constants.screenFrameBytes} bytes',
+        );
+      }
+    }
+
+    final frameCount = framesRgb565Be.length;
+    final startPayload = buildGifParamPayload(
+      flagByte: 0x40 | (gifIndex & 0x3F),
+      frameCount: frameCount,
+      delayMs: delayMs,
+    );
+
+    var started = false;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (cancelToken?.isCancelled ?? false) return false;
+      final ackFuture = _waitForAck();
+      await writeData(
+        cmd: K743Constants.cmdGifParam,
+        subCmd: 0x00,
+        data: startPayload,
+      );
+      final ack = await ackFuture;
+      if (ack != null) {
+        started = true;
+        break;
+      }
+      await Future<void>.delayed(
+        ioDelay == Duration.zero
+            ? Duration.zero
+            : const Duration(milliseconds: 200),
+      );
+    }
+    if (!started) {
+      throw StateError('SetGIFParam start ACK timed out');
+    }
+
+    if (ioDelay > Duration.zero) {
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    }
+
+    const chunksPerFrame = K743Constants.screenChunksPerFrame;
+    final totalChunks = frameCount * chunksPerFrame;
+    var sentChunks = 0;
+
+    for (var frameIdx = 0; frameIdx < frameCount; frameIdx++) {
+      final frameBytes = framesRgb565Be[frameIdx];
+      for (var chunkIdx = 0; chunkIdx < chunksPerFrame; chunkIdx++) {
+        if (cancelToken?.isCancelled ?? false) {
+          await writeData(
+            cmd: K743Constants.cmdGifParam,
+            subCmd: 0x00,
+            data: buildGifParamPayload(
+              flagByte: 0x80,
+              frameCount: frameCount,
+              delayMs: delayMs,
+            ),
+          );
+          return false;
+        }
+
+        final start = chunkIdx * K743Constants.featurePayloadMax;
+        final end = (start + K743Constants.featurePayloadMax)
+            .clamp(0, frameBytes.length);
+        final chunk = frameBytes.sublist(start, end);
+
+        final pkt = buildFeaturePacket(
+          cmd: K743Constants.cmdScreenPage,
+          subCmd: 0x00,
+          byte3: frameIdx & 0xFF,
+          totalPackets: chunkIdx & 0xFF,
+          packetIndex: 0x00,
+          chunk: chunk,
+        );
+
+        var chunkAcked = false;
+        for (var retry = 0; retry < 3; retry++) {
+          final ackFuture = _waitForAck(expectedChunkIdx: chunkIdx);
+          await _sendWithRetry(pkt);
+          final ack = await ackFuture;
+          if (ack != null) {
+            chunkAcked = true;
+            break;
+          }
+          await Future<void>.delayed(
+            ioDelay == Duration.zero
+                ? Duration.zero
+                : const Duration(milliseconds: 25),
+          );
+        }
+
+        if (!chunkAcked) {
+          throw StateError(
+            'Screen chunk ACK failed (frame $frameIdx, chunk $chunkIdx)',
+          );
+        }
+
+        sentChunks++;
+        onProgress?.call(sentChunks, totalChunks, frameIdx);
+      }
+    }
+
+    if (ioDelay > Duration.zero) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+
+    await writeData(
+      cmd: K743Constants.cmdGifParam,
+      subCmd: 0x00,
+      data: buildGifParamPayload(
+        flagByte: 0x00,
+        frameCount: frameCount,
+        delayMs: delayMs,
+      ),
+    );
+    return true;
+  }
+
+  Future<void> factoryReset() async {
+    await writeData(
+      cmd: K743Constants.cmdReset,
+      subCmd: 0x00,
+      data: Uint8List.fromList([0x00]),
+    );
+  }
+}

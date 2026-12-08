@@ -1,0 +1,596 @@
+import 'dart:typed_data';
+import 'package:material_ui/material_ui.dart';
+import '../platform/image_file_picker.dart';
+import '../protocol/hid_packet_log.dart';
+import '../protocol/k743_constants.dart';
+import '../protocol/k743_layout.dart';
+import '../protocol/k743_protocol.dart';
+import '../protocol/k743_transport.dart';
+import '../protocol/rgb565_encoder.dart';
+import '../protocol/web_hid_factory.dart';
+
+class StudioController extends ChangeNotifier {
+  StudioController({K743Transport? initialTransport}) {
+    if (initialTransport != null) {
+      _transport = initialTransport;
+      _protocol = K743Protocol(_transport!);
+      _attachLogs();
+    }
+    loadPresetAnimation('crimson_pulse');
+  }
+
+  K743Transport? _transport;
+  K743Protocol? _protocol;
+
+  bool _busy = false;
+  String? _statusMessage;
+  String? _errorMessage;
+  bool? _passwordVerified;
+  DateTime? _lastClockSync;
+
+  // LED & Device Config
+  K743LedState? _ledState;
+  final Map<int, int> _perKeyColors = {
+    for (final k in K743Layout.keys) k.matrixIndex: 0x00B0FF,
+  };
+  int _selectedPaintColor = 0xE53935;
+
+  // Matrix layers (4 x 512B)
+  final List<Uint8List> _matrixLayers = List.generate(K743Constants.layerCount, (i) {
+    final buf = Uint8List(K743Constants.matrixLayerLength);
+    if (i == 0) {
+      for (final k in K743Layout.keys) {
+        final val = k.label == 'FN'
+            ? K743Protocol.encodeFnKey(0)
+            : k.isWheel
+                ? K743Protocol.encodeMediaKey(0x00E2)
+                : K743Protocol.encodeStandardKey(hidUsage: k.defaultHidUsage);
+        K743Protocol.writeMatrixEntry(buf, k.matrixIndex, val);
+      }
+    }
+    buf[510] = K743Constants.magicByte0;
+    buf[511] = K743Constants.magicByte1;
+    return buf;
+  });
+  int _activeLayer = 0;
+  int _selectedKeyNum = 1;
+
+  // TFT Screen Studio state
+  Uint8List? _sourceImageBytes;
+  String _sourceImageName = 'Built-in: Crimson Pulse';
+  List<EncodedTftFrame> _encodedFrames = [];
+  BoxFit _fitMode = BoxFit.cover;
+  double _zoom = 1.0;
+  Color _bgColor = Colors.black;
+  int _frameDelayMs = 80;
+  int _frameStart = 0;
+  int _frameEnd = 0;
+  bool _uploadingScreen = false;
+  int _uploadSentChunks = 0;
+  int _uploadTotalChunks = 0;
+  int _uploadCurrentFrame = 0;
+  CancelToken? _uploadCancelToken;
+
+  VoidCallback? _logsListener;
+  List<HidPacketLogEntry> _packetLogs = const [];
+
+  bool get isConnected => _transport?.isConnected ?? false;
+  bool get isSimulator => _transport?.isSimulator ?? false;
+  bool get webHidSupported => isWebHidSupported;
+  String get deviceName => _transport?.deviceName ?? 'No Keyboard Connected';
+  bool get busy => _busy;
+  String? get statusMessage => _statusMessage;
+  String? get errorMessage => _errorMessage;
+  bool? get passwordVerified => _passwordVerified;
+  DateTime? get lastClockSync => _lastClockSync;
+  List<HidPacketLogEntry> get packetLogs => _packetLogs;
+
+  K743LedState get ledState =>
+      _ledState ??
+      K743LedState(
+        rawBuffer: Uint8List(K743Constants.ledConfigLength)
+          ..[0x7E] = K743Constants.magicByte0
+          ..[0x7F] = K743Constants.magicByte1,
+        hwMode: 5,
+        colorSlot: 7,
+        brightnessLevel: 3,
+        speedLevel: 2,
+        debounceLevel: 2,
+        tapDelay: 10,
+        sleepMinutes: 10,
+      );
+
+  Map<int, int> get perKeyColors => Map.unmodifiable(_perKeyColors);
+  int get selectedPaintColor => _selectedPaintColor;
+  int get activeLayer => _activeLayer;
+  int get selectedKeyNum => _selectedKeyNum;
+  Uint8List get activeLayerBuffer => _matrixLayers[_activeLayer];
+
+  String get sourceImageName => _sourceImageName;
+  List<EncodedTftFrame> get encodedFrames => _encodedFrames;
+  List<EncodedTftFrame> get trimmedFrames {
+    if (_encodedFrames.isEmpty) return const [];
+    final s = _frameStart.clamp(0, _encodedFrames.length - 1);
+    final e = _frameEnd.clamp(s, _encodedFrames.length - 1);
+    return _encodedFrames.sublist(s, e + 1);
+  }
+
+  BoxFit get fitMode => _fitMode;
+  double get zoom => _zoom;
+  Color get bgColor => _bgColor;
+  int get frameDelayMs => _frameDelayMs;
+  int get frameStart => _frameStart;
+  int get frameEnd => _frameEnd;
+  bool get uploadingScreen => _uploadingScreen;
+  int get uploadSentChunks => _uploadSentChunks;
+  int get uploadTotalChunks => _uploadTotalChunks;
+  int get uploadCurrentFrame => _uploadCurrentFrame;
+
+  void _attachLogs() {
+    final t = _transport;
+    if (t == null) return;
+    _logsListener = () {
+      _packetLogs = t.logs.value;
+      notifyListeners();
+    };
+    t.logs.addListener(_logsListener!);
+    _packetLogs = t.logs.value;
+  }
+
+  void _detachLogs() {
+    if (_transport != null && _logsListener != null) {
+      _transport!.logs.removeListener(_logsListener!);
+    }
+    _logsListener = null;
+  }
+
+  Future<void> connectWebHid() async {
+    await _connectTransport(
+      createWebHidTransport(
+        onUnexpectedDisconnect: () {
+          _statusMessage = 'Keyboard disconnected.';
+          notifyListeners();
+        },
+      ),
+      ioDelay: const Duration(milliseconds: 20),
+    );
+  }
+
+  Future<void> connectSimulator() async {
+    await _connectTransport(
+      MockK743Transport(),
+      ioDelay: Duration.zero,
+    );
+  }
+
+  Future<void> _connectTransport(
+    K743Transport nextTransport, {
+    required Duration ioDelay,
+  }) async {
+    _clearMessages();
+    _busy = true;
+    notifyListeners();
+
+    try {
+      await disconnect(silent: true);
+      _transport = nextTransport;
+      _attachLogs();
+      await nextTransport.connect();
+      _protocol = K743Protocol(nextTransport, ioDelay: ioDelay);
+      _passwordVerified = await _protocol!.verifyPassword();
+      await readAllFromDevice();
+      _statusMessage =
+          'Connected to ${nextTransport.deviceName} (Psd ${_passwordVerified == true ? "OK" : "Mismatch"})';
+    } catch (e) {
+      _errorMessage = '$e';
+      await disconnect(silent: true);
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> disconnect({bool silent = false}) async {
+    _detachLogs();
+    final old = _transport;
+    _transport = null;
+    _protocol = null;
+    _passwordVerified = null;
+    if (old != null) {
+      try {
+        await old.disconnect();
+      } catch (_) {}
+      old.dispose();
+    }
+    if (!silent) {
+      _statusMessage = 'Disconnected.';
+      notifyListeners();
+    }
+  }
+
+  Future<void> readAllFromDevice() async {
+    final proto = _protocol;
+    if (proto == null || !isConnected) return;
+    _clearMessages();
+    _busy = true;
+    notifyListeners();
+    try {
+      _ledState = await proto.getLedConfig();
+      final gameBuf = await proto.getPerKeyRgb();
+      for (final k in K743Layout.keys) {
+        final m = k.matrixIndex;
+        if (m < K743Constants.gameRgbPlaneLength) {
+          final r = gameBuf[m];
+          final g = gameBuf[K743Constants.gameRgbPlaneLength + m];
+          final b = gameBuf[K743Constants.gameRgbPlaneLength * 2 + m];
+          _perKeyColors[m] = (r << 16) | (g << 8) | b;
+        }
+      }
+      for (var layer = 0; layer < K743Constants.layerCount; layer++) {
+        _matrixLayers[layer] = await proto.getMatrixLayer(layer);
+      }
+      _statusMessage = 'Loaded configuration from keyboard.';
+    } catch (e) {
+      _errorMessage = 'Read failed: $e';
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> syncClockNow() async {
+    final proto = _protocol;
+    if (proto == null || !isConnected) {
+      _errorMessage = 'Connect keyboard or enable Simulator Mode first.';
+      notifyListeners();
+      return;
+    }
+    _clearMessages();
+    _busy = true;
+    notifyListeners();
+    try {
+      final now = DateTime.now();
+      await proto.syncClock(now);
+      _lastClockSync = now;
+      _statusMessage = 'Clock synced to keyboard (${_fmtTime(now)}).';
+    } catch (e) {
+      _errorMessage = 'Clock sync failed: $e';
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  // --- Lighting & Settings ---
+  void updateLedDraft({
+    int? hwMode,
+    int? colorSlot,
+    int? brightnessLevel,
+    int? speedLevel,
+    int? debounceLevel,
+    int? tapDelay,
+    int? sleepMinutes,
+  }) {
+    final current = ledState;
+    _ledState = K743LedState(
+      rawBuffer: current.rawBuffer,
+      hwMode: hwMode ?? current.hwMode,
+      colorSlot: colorSlot ?? current.colorSlot,
+      brightnessLevel: brightnessLevel ?? current.brightnessLevel,
+      speedLevel: speedLevel ?? current.speedLevel,
+      debounceLevel: debounceLevel ?? current.debounceLevel,
+      tapDelay: tapDelay ?? current.tapDelay,
+      sleepMinutes: sleepMinutes ?? current.sleepMinutes,
+    );
+    notifyListeners();
+  }
+
+  Future<void> applyLedConfig() async {
+    final proto = _protocol;
+    if (proto == null || !isConnected) {
+      _errorMessage = 'Connect keyboard or enable Simulator Mode first.';
+      notifyListeners();
+      return;
+    }
+    _clearMessages();
+    _busy = true;
+    notifyListeners();
+    try {
+      // Read-Modify-Write against latest hardware buffer when available
+      final fresh = await proto.getLedConfig();
+      final draft = ledState;
+      fresh.hwMode = draft.hwMode;
+      fresh.colorSlot = draft.colorSlot;
+      fresh.brightnessLevel = draft.brightnessLevel;
+      fresh.speedLevel = draft.speedLevel;
+      fresh.debounceLevel = draft.debounceLevel;
+      fresh.tapDelay = draft.tapDelay;
+      fresh.sleepMinutes = draft.sleepMinutes;
+      await proto.setLedConfig(fresh);
+      _ledState = fresh;
+      _statusMessage = 'Applied LED & device settings.';
+    } catch (e) {
+      _errorMessage = 'Apply settings failed: $e';
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  void setSelectedPaintColor(int rgb24) {
+    _selectedPaintColor = rgb24 & 0xFFFFFF;
+    notifyListeners();
+  }
+
+  void paintKey(int matrixIndex, [int? rgb24]) {
+    _perKeyColors[matrixIndex] = (rgb24 ?? _selectedPaintColor) & 0xFFFFFF;
+    notifyListeners();
+  }
+
+  void applyPerKeyPreset(String preset) {
+    if (preset == 'all') {
+      for (final k in K743Layout.keys) {
+        _perKeyColors[k.matrixIndex] = _selectedPaintColor;
+      }
+    } else if (preset == 'clear') {
+      for (final k in K743Layout.keys) {
+        _perKeyColors[k.matrixIndex] = 0x000000;
+      }
+    } else if (preset == 'gaming') {
+      const wasd = {'W', 'A', 'S', 'D', 'Up', 'Down', 'Left', 'Right', 'Esc'};
+      for (final k in K743Layout.keys) {
+        _perKeyColors[k.matrixIndex] =
+            wasd.contains(k.label) ? 0xE53935 : 0x00B8D4;
+      }
+    } else if (preset == 'rainbow') {
+      for (final k in K743Layout.keys) {
+        final hue = ((k.x1 / K743Layout.canvasWidth) * 360).clamp(0.0, 360.0);
+        final c = HSVColor.fromAHSV(1.0, hue, 0.9, 1.0).toColor();
+        _perKeyColors[k.matrixIndex] = c.toARGB32() & 0xFFFFFF;
+      }
+    }
+    notifyListeners();
+  }
+
+  Future<void> uploadPerKeyRgb() async {
+    final proto = _protocol;
+    if (proto == null || !isConnected) {
+      _errorMessage = 'Connect keyboard or enable Simulator Mode first.';
+      notifyListeners();
+      return;
+    }
+    _clearMessages();
+    _busy = true;
+    notifyListeners();
+    try {
+      await proto.setPerKeyRgb(_perKeyColors);
+      // Also switch LED mode to Per-Key Custom (hwMode 29)
+      updateLedDraft(hwMode: 29);
+      await applyLedConfig();
+      _statusMessage = 'Uploaded Per-Key RGB map.';
+    } catch (e) {
+      _errorMessage = 'Per-key RGB upload failed: $e';
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  // --- Keymap ---
+  void setActiveLayer(int layer) {
+    _activeLayer = layer.clamp(0, K743Constants.layerCount - 1);
+    notifyListeners();
+  }
+
+  void selectKey(int keyNum) {
+    _selectedKeyNum = keyNum;
+    notifyListeners();
+  }
+
+  int getKeyBinding(int matrixIndex, [int? layer]) {
+    return K743Protocol.readMatrixEntry(
+      _matrixLayers[layer ?? _activeLayer],
+      matrixIndex,
+    );
+  }
+
+  void setKeyBindingLocal(int matrixIndex, int raw32) {
+    K743Protocol.writeMatrixEntry(_matrixLayers[_activeLayer], matrixIndex, raw32);
+    notifyListeners();
+  }
+
+  Future<void> writeActiveLayerToDevice() async {
+    final proto = _protocol;
+    if (proto == null || !isConnected) {
+      _errorMessage = 'Connect keyboard or enable Simulator Mode first.';
+      notifyListeners();
+      return;
+    }
+    _clearMessages();
+    _busy = true;
+    notifyListeners();
+    try {
+      await proto.setMatrixLayer(_activeLayer, _matrixLayers[_activeLayer]);
+      _statusMessage =
+          'Saved ${K743Layout.layerNames[_activeLayer]} layer to keyboard.';
+    } catch (e) {
+      _errorMessage = 'Write layer failed: $e';
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  // --- TFT Screen Studio ---
+  void loadPresetAnimation(String presetId) {
+    _sourceImageBytes = null;
+    _sourceImageName =
+        presetId == 'cyber_wave' ? 'Built-in: Cyber Wave' : 'Built-in: Crimson Pulse';
+    _encodedFrames = Rgb565Encoder.generateBuiltInAnimation(
+      presetId: presetId,
+      frameCount: 12,
+      delayMs: _frameDelayMs,
+    );
+    _frameStart = 0;
+    _frameEnd = _encodedFrames.isEmpty ? 0 : _encodedFrames.length - 1;
+    notifyListeners();
+  }
+
+  Future<void> pickAndDecodeImage() async {
+    _clearMessages();
+    try {
+      final picked = await pickImageFile();
+      if (picked == null) return;
+      _sourceImageBytes = picked.bytes;
+      _sourceImageName = picked.name;
+      await _reencodeSourceImage();
+    } catch (e) {
+      _errorMessage = 'Failed to load image: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> updateScreenCrop({
+    BoxFit? fitMode,
+    double? zoom,
+    Color? bgColor,
+    int? frameDelayMs,
+    int? frameStart,
+    int? frameEnd,
+  }) async {
+    final needsReencode = (fitMode != null && fitMode != _fitMode) ||
+        (zoom != null && zoom != _zoom) ||
+        (bgColor != null && bgColor != _bgColor);
+
+    if (fitMode != null) _fitMode = fitMode;
+    if (zoom != null) _zoom = zoom;
+    if (bgColor != null) _bgColor = bgColor;
+    if (frameDelayMs != null) _frameDelayMs = frameDelayMs.clamp(20, 2000);
+    if (frameStart != null) _frameStart = frameStart;
+    if (frameEnd != null) _frameEnd = frameEnd;
+
+    if (needsReencode && _sourceImageBytes != null) {
+      await _reencodeSourceImage();
+    } else {
+      notifyListeners();
+    }
+  }
+
+  Future<void> _reencodeSourceImage() async {
+    final src = _sourceImageBytes;
+    if (src == null) return;
+    _busy = true;
+    notifyListeners();
+    try {
+      _encodedFrames = await Rgb565Encoder.decodeAndRasterizeFrames(
+        src,
+        fit: _fitMode,
+        zoom: _zoom,
+        background: _bgColor,
+      );
+      if (_encodedFrames.isNotEmpty) {
+        _frameDelayMs = _encodedFrames.first.durationMs.clamp(20, 2000);
+      }
+      _frameStart = 0;
+      _frameEnd = _encodedFrames.isEmpty ? 0 : _encodedFrames.length - 1;
+      _statusMessage =
+          'Prepared ${_encodedFrames.length} frame(s) at 240x135 RGB565.';
+    } catch (e) {
+      _errorMessage = 'Image decode failed: $e';
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> uploadScreenFrames() async {
+    final proto = _protocol;
+    if (proto == null || !isConnected) {
+      _errorMessage = 'Connect keyboard or enable Simulator Mode first.';
+      notifyListeners();
+      return;
+    }
+    final frames = trimmedFrames;
+    if (frames.isEmpty) {
+      _errorMessage = 'No screen frames prepared.';
+      notifyListeners();
+      return;
+    }
+
+    _clearMessages();
+    _uploadingScreen = true;
+    _uploadSentChunks = 0;
+    _uploadTotalChunks = frames.length * K743Constants.screenChunksPerFrame;
+    _uploadCurrentFrame = 0;
+    _uploadCancelToken = CancelToken();
+    notifyListeners();
+
+    try {
+      final ok = await proto.uploadScreenAnimation(
+        frames.map((f) => f.rgb565Be).toList(),
+        delayMs: _frameDelayMs,
+        cancelToken: _uploadCancelToken,
+        onProgress: (sent, total, frame) {
+          _uploadSentChunks = sent;
+          _uploadTotalChunks = total;
+          _uploadCurrentFrame = frame;
+          notifyListeners();
+        },
+      );
+      _statusMessage = ok
+          ? 'Uploaded ${frames.length} frame(s) to TFT screen!'
+          : 'Screen upload cancelled.';
+    } catch (e) {
+      _errorMessage = 'Screen upload failed: $e';
+    } finally {
+      _uploadingScreen = false;
+      _uploadCancelToken = null;
+      notifyListeners();
+    }
+  }
+
+  void cancelScreenUpload() {
+    _uploadCancelToken?.cancel();
+  }
+
+  Future<void> factoryResetDevice() async {
+    final proto = _protocol;
+    if (proto == null || !isConnected) return;
+    _clearMessages();
+    _busy = true;
+    notifyListeners();
+    try {
+      await proto.factoryReset();
+      await readAllFromDevice();
+      _statusMessage = 'Factory reset command sent.';
+    } catch (e) {
+      _errorMessage = 'Factory reset failed: $e';
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  void clearPacketLogs() {
+    _transport?.clearLogs();
+    _packetLogs = const [];
+    notifyListeners();
+  }
+
+  void _clearMessages() {
+    _statusMessage = null;
+    _errorMessage = null;
+  }
+
+  static String _fmtTime(DateTime d) {
+    String p2(int n) => n.toString().padLeft(2, '0');
+    return '${d.year}-${p2(d.month)}-${p2(d.day)} ${p2(d.hour)}:${p2(d.minute)}:${p2(d.second)}';
+  }
+
+  @override
+  void dispose() {
+    _detachLogs();
+    _transport?.dispose();
+    super.dispose();
+  }
+}

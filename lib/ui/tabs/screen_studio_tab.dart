@@ -1,0 +1,381 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+import 'package:material_ui/material_ui.dart';
+import '../../protocol/k743_constants.dart';
+import '../../state/studio_controller.dart';
+
+class ScreenStudioTab extends StatefulWidget {
+  const ScreenStudioTab({super.key, required this.controller});
+  final StudioController controller;
+
+  @override
+  State<ScreenStudioTab> createState() => _ScreenStudioTabState();
+}
+
+class _ScreenStudioTabState extends State<ScreenStudioTab> {
+  Timer? _animTimer;
+  Timer? _clockTimer;
+  int _previewIndex = 0;
+  ui.Image? _previewImage;
+  Uint8List? _lastRgbaIdentity;
+  DateTime _now = DateTime.now();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onControllerChanged);
+    _restartAnimationTimer();
+    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() => _now = DateTime.now());
+    });
+    _decodePreviewFrame();
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
+    _animTimer?.cancel();
+    _clockTimer?.cancel();
+    _previewImage?.dispose();
+    super.dispose();
+  }
+
+  void _onControllerChanged() {
+    _restartAnimationTimer();
+    _decodePreviewFrame();
+  }
+
+  void _restartAnimationTimer() {
+    _animTimer?.cancel();
+    final delay = widget.controller.frameDelayMs.clamp(20, 2000);
+    _animTimer = Timer.periodic(Duration(milliseconds: delay), (_) {
+      final frames = widget.controller.trimmedFrames;
+      if (frames.length <= 1 || !mounted) return;
+      setState(() {
+        _previewIndex = (_previewIndex + 1) % frames.length;
+      });
+      _decodePreviewFrame();
+    });
+  }
+
+  void _decodePreviewFrame() {
+    final frames = widget.controller.trimmedFrames;
+    if (frames.isEmpty) return;
+    final idx = _previewIndex % frames.length;
+    final rgba = frames[idx].rgbaPreview;
+    if (identical(rgba, _lastRgbaIdentity)) return;
+    _lastRgbaIdentity = rgba;
+
+    ui.decodeImageFromPixels(
+      rgba,
+      K743Constants.screenWidth,
+      K743Constants.screenHeight,
+      ui.PixelFormat.rgba8888,
+      (ui.Image img) {
+        if (!mounted) {
+          img.dispose();
+          return;
+        }
+        final prev = _previewImage;
+        setState(() => _previewImage = img);
+        prev?.dispose();
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final allFrames = c.encodedFrames;
+    final trimmed = c.trimmedFrames;
+    final totalBytes = trimmed.length * K743Constants.screenFrameBytes;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Wrap(
+        spacing: 20,
+        runSpacing: 20,
+        children: [
+          SizedBox(
+            width: 440,
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.tv, color: Color(0xFFE53935)),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'TFT Preview (240 x 135 · RGB565 BE)',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Center(
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0A0D12),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: const Color(0xFF333C4D),
+                            width: 2,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.5),
+                              blurRadius: 16,
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          children: [
+                            SizedBox(
+                              width: 320,
+                              height: 180,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(6),
+                                child: _previewImage == null
+                                    ? const ColoredBox(color: Colors.black)
+                                    : RawImage(
+                                        image: _previewImage,
+                                        fit: BoxFit.fill,
+                                        filterQuality: FilterQuality.none,
+                                      ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              '${c.sourceImageName} · ${trimmed.length} frame(s) · ${(totalBytes / 1024).toStringAsFixed(1)} KB',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Colors.white70,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: c.uploadingScreen ? null : c.pickAndDecodeImage,
+                          icon: const Icon(Icons.upload_file),
+                          label: const Text('Import PNG / JPG / GIF'),
+                        ),
+                        OutlinedButton(
+                          onPressed: c.uploadingScreen
+                              ? null
+                              : () => c.loadPresetAnimation('crimson_pulse'),
+                          child: const Text('Preset: Crimson Pulse'),
+                        ),
+                        OutlinedButton(
+                          onPressed: c.uploadingScreen
+                              ? null
+                              : () => c.loadPresetAnimation('cyber_wave'),
+                          child: const Text('Preset: Cyber Wave'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    if (c.uploadingScreen) ...[
+                      LinearProgressIndicator(
+                        value: c.uploadTotalChunks > 0
+                            ? c.uploadSentChunks / c.uploadTotalChunks
+                            : null,
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Frame ${c.uploadCurrentFrame + 1}/${trimmed.length} · Chunk ${c.uploadSentChunks}/${c.uploadTotalChunks}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          TextButton.icon(
+                            onPressed: c.cancelScreenUpload,
+                            icon: const Icon(Icons.stop_circle_outlined),
+                            label: const Text('Cancel'),
+                          ),
+                        ],
+                      ),
+                    ] else
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: c.isConnected && !c.busy
+                              ? c.uploadScreenFrames
+                              : null,
+                          icon: const Icon(Icons.send_to_mobile),
+                          label: const Text('Upload to Keyboard TFT'),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 440,
+            child: Column(
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Crop, Timing & Frame Trimmer',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            const Text('Fit:'),
+                            SegmentedButton<BoxFit>(
+                              segments: const [
+                                ButtonSegment(
+                                  value: BoxFit.cover,
+                                  label: Text('Cover'),
+                                ),
+                                ButtonSegment(
+                                  value: BoxFit.contain,
+                                  label: Text('Contain'),
+                                ),
+                              ],
+                              selected: {c.fitMode},
+                              onSelectionChanged: (sel) =>
+                                  c.updateScreenCrop(fitMode: sel.first),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Text('Zoom: ${c.zoom.toStringAsFixed(2)}x'),
+                        Slider(
+                          value: c.zoom,
+                          min: 0.5,
+                          max: 2.5,
+                          divisions: 20,
+                          onChanged: (v) => c.updateScreenCrop(zoom: v),
+                        ),
+                        Text(
+                          'Frame Delay: ${c.frameDelayMs} ms (${(1000 / c.frameDelayMs).toStringAsFixed(1)} FPS)',
+                        ),
+                        Slider(
+                          value: c.frameDelayMs.toDouble(),
+                          min: 30,
+                          max: 500,
+                          divisions: 47,
+                          onChanged: (v) =>
+                              c.updateScreenCrop(frameDelayMs: v.round()),
+                        ),
+                        if (allFrames.length > 1) ...[
+                          Text(
+                            'Frame Range: ${c.frameStart + 1} .. ${c.frameEnd + 1} (max ${K743Constants.screenMaxFrames})',
+                          ),
+                          RangeSlider(
+                            values: RangeValues(
+                              c.frameStart.toDouble(),
+                              c.frameEnd.toDouble(),
+                            ),
+                            min: 0,
+                            max: (allFrames.length - 1).toDouble(),
+                            divisions: allFrames.length - 1,
+                            onChanged: (rv) => c.updateScreenCrop(
+                              frameStart: rv.start.round(),
+                              frameEnd: rv.end.round(),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.schedule, color: Color(0xFF4DD0E1)),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'TFT Clock & Date Sync',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'Local Time: ${_formatDateTime(_now)}',
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 14,
+                          ),
+                        ),
+                        if (c.lastClockSync != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Last Synced: ${_formatDateTime(c.lastClockSync!)}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF80CBC4),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.tonalIcon(
+                            onPressed:
+                                c.isConnected && !c.busy ? c.syncClockNow : null,
+                            icon: const Icon(Icons.sync),
+                            label: const Text('Sync Clock Now (cmd 0x0B)'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _formatDateTime(DateTime d) {
+    String p2(int n) => n.toString().padLeft(2, '0');
+    const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    return '${d.year}-${p2(d.month)}-${p2(d.day)} ${p2(d.hour)}:${p2(d.minute)}:${p2(d.second)} (${days[d.weekday % 7]})';
+  }
+}
