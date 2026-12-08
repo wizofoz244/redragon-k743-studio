@@ -17,6 +17,16 @@ To build a static web bundle:
 flutter build web
 ```
 
+### Portable Windows WebHID Bundle
+
+To package a self-contained `.zip` for Windows 10/11 PCs (Chrome or Edge, no Flutter install required on the Windows machine):
+
+```bash
+./scripts/package_windows_web.sh
+```
+
+This creates `dist/redragon-k743-studio-windows-web.zip`. Unzip it on Windows and double-click `Run-K743-Studio.bat` to start a local `http://localhost:8743/` server and launch Chrome/Edge.
+
 ### Connecting Your Keyboard
 
 1. Switch the K743SP-PRO-RGB to **Wired USB-C** mode (or connect the **2.4GHz** receiver).
