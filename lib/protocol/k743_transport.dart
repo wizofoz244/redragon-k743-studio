@@ -115,14 +115,13 @@ class MockK743Transport implements K743Transport {
     _ledConfig = Uint8List(K743Constants.ledConfigLength);
     _ledConfig[0x02] = 2; // debounce
     _ledConfig[0x03] = 2;
-    _ledConfig[0x08] = 10; // tap delay
-    _ledConfig[0x09] = 10; // sleep 10 min
-    _ledConfig[0x21] = 5; // Flowing Stream (hwMode 5 -> DefLedIndex 10)
-    _ledConfig[0x22] = 7; // random/rainbow color slot
-    _ledConfig[0x23] = 16; // brightness level 3 (HW 16)
-    _ledConfig[0x24] = 2; // speed 2
-    _ledConfig[0x53 + 2 * 5] = 16;
-    _ledConfig[0x54 + 2 * 5] = (2 << 4) | 7;
+    _ledConfig[0x0A] = 5; // Flowing Stream (hwMode 5 -> uiIndex 10, uiIdx 9)
+    _ledConfig[0x16] = 10; // tap delay
+    _ledConfig[0x18] = 10; // sleep 10 min
+    _ledConfig[0x38] = 0xFF;
+    _ledConfig[0x39] = 0xFF;
+    _ledConfig[0x3A + 2 * 9] = 16; // brightness level 3 (HW 16)
+    _ledConfig[0x3B + 2 * 9] = (2 << 4) | 7; // speed 2, random/rainbow color slot
     _ledConfig[0x7E] = K743Constants.magicByte0;
     _ledConfig[0x7F] = K743Constants.magicByte1;
 

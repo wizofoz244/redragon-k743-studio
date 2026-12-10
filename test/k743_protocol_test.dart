@@ -74,8 +74,8 @@ void main() {
     test('GetLED / SetLED preserves untouched bytes and enforces 0x5A 0xA5 footer',
         () async {
       final led = await proto.getLedConfig();
-      led.rawBuffer[0x40] = 0xAB; // simulate unknown firmware byte
-      led.hwMode = 3; // Breathing
+      led.rawBuffer[0x60] = 0xAB; // simulate unknown firmware byte
+      led.hwMode = 3; // Breathing (uiIdx = 1)
       led.brightnessLevel = 4; // HW 20
       led.speedLevel = 1;
       led.colorSlot = 2;
@@ -83,16 +83,19 @@ void main() {
 
       await proto.setLedConfig(led);
       final reloaded = await proto.getLedConfig();
-      expect(reloaded.rawBuffer[0x40], 0xAB);
+      expect(reloaded.rawBuffer[0x60], 0xAB);
       expect(reloaded.hwMode, 3);
       expect(reloaded.brightnessLevel, 4);
       expect(reloaded.speedLevel, 1);
       expect(reloaded.colorSlot, 2);
       expect(reloaded.sleepMinutes, 30);
+      expect(reloaded.rawBuffer[0x0A], 3);
+      expect(reloaded.rawBuffer[0x38], 0xFF);
+      expect(reloaded.rawBuffer[0x39], 0xFF);
       expect(reloaded.rawBuffer[0x7E], 0x5A);
       expect(reloaded.rawBuffer[0x7F], 0xA5);
-      expect(reloaded.rawBuffer[0x53 + 2 * 3], 20);
-      expect(reloaded.rawBuffer[0x54 + 2 * 3], (1 << 4) | 2);
+      expect(reloaded.rawBuffer[0x3A + 2 * 1], 20);
+      expect(reloaded.rawBuffer[0x3B + 2 * 1], (1 << 4) | 2);
     });
 
     test('SetGame writes planar R/G/B buffers at offsets 0, 126, 252', () async {
@@ -222,8 +225,8 @@ void main() {
     test('getLedConfig / setLedConfig (0x44 / 0x04) reassembles 10 chunks & RMW',
         () async {
       final led = await proto.getLedConfig();
-      led.rawBuffer[0x41] = 0x77;
-      led.hwMode = 15;
+      led.rawBuffer[0x61] = 0x77;
+      led.hwMode = 15; // uiIdx = 4
       led.brightnessLevel = 5;
       led.speedLevel = 4;
       led.colorSlot = 3;
@@ -231,12 +234,17 @@ void main() {
 
       await proto.setLedConfig(led);
       final reloaded = await proto.getLedConfig();
-      expect(reloaded.rawBuffer[0x41], 0x77);
+      expect(reloaded.rawBuffer[0x61], 0x77);
       expect(reloaded.hwMode, 15);
       expect(reloaded.brightnessLevel, 5);
       expect(reloaded.speedLevel, 4);
       expect(reloaded.colorSlot, 3);
       expect(reloaded.sleepMinutes, 60);
+      expect(reloaded.rawBuffer[0x0A], 15);
+      expect(reloaded.rawBuffer[0x38], 0xFF);
+      expect(reloaded.rawBuffer[0x39], 0xFF);
+      expect(reloaded.rawBuffer[0x3A + 2 * 4], 24);
+      expect(reloaded.rawBuffer[0x3B + 2 * 4], (4 << 4) | 3);
       expect(reloaded.rawBuffer[0x7E], 0x5A);
       expect(reloaded.rawBuffer[0x7F], 0xA5);
     });

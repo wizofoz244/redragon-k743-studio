@@ -244,27 +244,31 @@ class StudioController extends ChangeNotifier {
       _ledState = await proto.getLedConfig();
 
       final skipped = <String>[];
-      for (var layer = 0; layer < K743Constants.layerCount; layer++) {
-        try {
-          _matrixLayers[layer] = await proto.getMatrixLayer(layer);
-        } catch (_) {
-          skipped.add('Matrix L$layer');
-        }
-      }
-
-      try {
-        final gameBuf = await proto.getPerKeyRgb();
-        for (final k in K743Layout.keys) {
-          final m = k.matrixIndex;
-          if (m < K743Constants.gameRgbPlaneLength) {
-            final r = gameBuf[m];
-            final g = gameBuf[K743Constants.gameRgbPlaneLength + m];
-            final b = gameBuf[K743Constants.gameRgbPlaneLength * 2 + m];
-            _perKeyColors[m] = (r << 16) | (g << 8) | b;
+      if (isWireless24g) {
+        skipped.add('Matrix L0..L3 & Per-Key RGB (2.4GHz write-only)');
+      } else {
+        for (var layer = 0; layer < K743Constants.layerCount; layer++) {
+          try {
+            _matrixLayers[layer] = await proto.getMatrixLayer(layer);
+          } catch (_) {
+            skipped.add('Matrix L$layer');
           }
         }
-      } catch (_) {
-        skipped.add('Per-Key RGB');
+
+        try {
+          final gameBuf = await proto.getPerKeyRgb();
+          for (final k in K743Layout.keys) {
+            final m = k.matrixIndex;
+            if (m < K743Constants.gameRgbPlaneLength) {
+              final r = gameBuf[m];
+              final g = gameBuf[K743Constants.gameRgbPlaneLength + m];
+              final b = gameBuf[K743Constants.gameRgbPlaneLength * 2 + m];
+              _perKeyColors[m] = (r << 16) | (g << 8) | b;
+            }
+          }
+        } catch (_) {
+          skipped.add('Per-Key RGB');
+        }
       }
 
       _statusMessage = skipped.isEmpty

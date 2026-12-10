@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 import 'k743_constants.dart';
+import 'k743_layout.dart';
 import 'k743_transport.dart';
 
 class CancelToken {
@@ -31,10 +32,23 @@ class K743LedState {
   int sleepMinutes;
 
   factory K743LedState.fromRaw(Uint8List raw) {
-    final hwMode = raw[0x21];
-    final colorSlot = raw[0x22] & 0x0F;
-    final hwBright = raw[0x23];
-    final hwSpeed = raw[0x24];
+    final hwModeRaw = raw[0x0A] != 0 ? raw[0x0A] : raw[0x21];
+    final hwMode = hwModeRaw == 0 ? 5 : hwModeRaw;
+    final uiIdx = K743Layout.ledModes.indexWhere((m) => m.hwMode == hwMode);
+
+    int colorSlot;
+    int hwBright;
+    int hwSpeed;
+    if (uiIdx >= 0 && 0x3B + 2 * uiIdx < raw.length) {
+      hwBright = raw[0x3A + 2 * uiIdx];
+      final packed = raw[0x3B + 2 * uiIdx];
+      hwSpeed = (packed >> 4) & 0x0F;
+      colorSlot = packed & 0x0F;
+    } else {
+      colorSlot = raw[0x22] & 0x0F;
+      hwBright = raw[0x23];
+      hwSpeed = raw[0x24];
+    }
 
     var brightIdx = K743Constants.brightnessHwValues.indexOf(hwBright);
     if (brightIdx < 0) {
@@ -53,17 +67,19 @@ class K743LedState {
 
     return K743LedState(
       rawBuffer: Uint8List.fromList(raw),
-      hwMode: hwMode == 0 ? 5 : hwMode,
+      hwMode: hwMode,
       colorSlot: colorSlot.clamp(0, 7),
       brightnessLevel: brightIdx,
       speedLevel: speedIdx,
       debounceLevel: raw[0x02],
-      tapDelay: raw[0x08],
-      sleepMinutes: raw[0x09],
+      tapDelay: raw[0x16],
+      sleepMinutes: raw[0x18],
     );
   }
 
   /// Applies edits onto a copy of [rawBuffer] (Read-Modify-Write) with magic footer.
+  ///
+  /// Uses the standard (non-LowDelay) `0x493810` LED buffer layout matching `KB.ini`.
   Uint8List toRawBuffer() {
     final out = Uint8List.fromList(rawBuffer);
     final brightHw = K743Constants.brightnessHwValues[
@@ -74,18 +90,17 @@ class K743LedState {
     out[0x02] = debounceLevel & 0xFF;
     out[0x03] = debounceLevel & 0xFF;
     out[0x05] = 0x00;
-    out[0x08] = tapDelay & 0xFF;
-    out[0x09] = sleepMinutes & 0xFF;
+    out[0x0A] = hwMode & 0xFF;
+    out[0x16] = tapDelay & 0xFF;
+    out[0x18] = sleepMinutes & 0xFF;
 
-    out[0x21] = hwMode & 0xFF;
-    out[0x22] = colorSlot & 0x0F;
-    out[0x23] = brightHw & 0xFF;
-    out[0x24] = speedHw & 0xFF;
+    out[0x38] = 0xFF;
+    out[0x39] = 0xFF;
 
-    final modeOffset = 0x53 + 2 * hwMode;
-    if (modeOffset >= 0 && modeOffset + 1 < 0x7E) {
-      out[modeOffset] = brightHw & 0xFF;
-      out[modeOffset + 1] = ((speedHw & 0x0F) << 4) | (colorSlot & 0x0F);
+    final uiIdx = K743Layout.ledModes.indexWhere((m) => m.hwMode == hwMode);
+    if (uiIdx >= 0 && 0x3B + 2 * uiIdx < 0x7E) {
+      out[0x3A + 2 * uiIdx] = brightHw & 0xFF;
+      out[0x3B + 2 * uiIdx] = ((speedHw & 0x0F) << 4) | (colorSlot & 0x0F);
     }
 
     out[0x7E] = K743Constants.magicByte0;
