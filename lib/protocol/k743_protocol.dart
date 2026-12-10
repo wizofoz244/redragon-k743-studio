@@ -100,7 +100,7 @@ class K743Protocol {
     this.transport, {
     this.ioDelay = const Duration(milliseconds: 20),
     this.ackTimeout = const Duration(seconds: 8),
-    this.wirelessAckTimeout = const Duration(milliseconds: 2500),
+    this.wirelessAckTimeout = const Duration(milliseconds: 1200),
   });
 
   final K743Transport transport;
@@ -151,7 +151,7 @@ class K743Protocol {
 
   Future<void> _sendWithRetry(Uint8List packet) async {
     Object? lastError;
-    for (var attempt = 0; attempt < 3; attempt++) {
+    for (var attempt = 0; attempt < 2; attempt++) {
       try {
         await transport.sendFeatureReport(K743Constants.reportId, packet);
         return;
@@ -311,7 +311,7 @@ class K743Protocol {
     );
 
     Object? lastError;
-    for (var attempt = 0; attempt < 3; attempt++) {
+    for (var attempt = 0; attempt < 2; attempt++) {
       final out = Uint8List(length);
       final seen = <int>{};
       int? expectedTotal;
@@ -739,7 +739,7 @@ class K743Protocol {
     );
 
     var started = false;
-    for (var attempt = 0; attempt < 3; attempt++) {
+    for (var attempt = 0; attempt < 2; attempt++) {
       if (cancelToken?.isCancelled ?? false) return false;
       final ackFuture = _waitForAck();
       await writeData(

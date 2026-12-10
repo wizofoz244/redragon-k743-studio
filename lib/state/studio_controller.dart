@@ -226,20 +226,34 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
     try {
       _ledState = await proto.getLedConfig();
-      final gameBuf = await proto.getPerKeyRgb();
-      for (final k in K743Layout.keys) {
-        final m = k.matrixIndex;
-        if (m < K743Constants.gameRgbPlaneLength) {
-          final r = gameBuf[m];
-          final g = gameBuf[K743Constants.gameRgbPlaneLength + m];
-          final b = gameBuf[K743Constants.gameRgbPlaneLength * 2 + m];
-          _perKeyColors[m] = (r << 16) | (g << 8) | b;
+
+      final skipped = <String>[];
+      for (var layer = 0; layer < K743Constants.layerCount; layer++) {
+        try {
+          _matrixLayers[layer] = await proto.getMatrixLayer(layer);
+        } catch (_) {
+          skipped.add('Matrix L$layer');
         }
       }
-      for (var layer = 0; layer < K743Constants.layerCount; layer++) {
-        _matrixLayers[layer] = await proto.getMatrixLayer(layer);
+
+      try {
+        final gameBuf = await proto.getPerKeyRgb();
+        for (final k in K743Layout.keys) {
+          final m = k.matrixIndex;
+          if (m < K743Constants.gameRgbPlaneLength) {
+            final r = gameBuf[m];
+            final g = gameBuf[K743Constants.gameRgbPlaneLength + m];
+            final b = gameBuf[K743Constants.gameRgbPlaneLength * 2 + m];
+            _perKeyColors[m] = (r << 16) | (g << 8) | b;
+          }
+        }
+      } catch (_) {
+        skipped.add('Per-Key RGB');
       }
-      _statusMessage = 'Loaded configuration from keyboard.';
+
+      _statusMessage = skipped.isEmpty
+          ? 'Loaded configuration from keyboard.'
+          : 'Loaded LED config (skipped unsupported reads: ${skipped.join(", ")}).';
     } catch (e) {
       _errorMessage = 'Read failed: $e';
     } finally {
