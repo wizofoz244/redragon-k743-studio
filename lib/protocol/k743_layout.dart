@@ -94,7 +94,7 @@ class K743Layout {
     K743LedMode(uiIndex: 16, hwMode: 30, name: 'Aurora Drift', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: false, hasColor: false),
     K743LedMode(uiIndex: 17, hwMode: 14, name: 'Spectrum Cycle', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: false, hasColor: false),
     K743LedMode(uiIndex: 18, hwMode: 29, name: 'Per-Key Custom', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
-    K743LedMode(uiIndex: 19, hwMode: 21, name: 'Off', hasSpeed: false, hasBrightness: false, hasDirection: false, hasRandom: false, hasColor: false),
+    K743LedMode(uiIndex: 19, hwMode: 0, name: 'Off', hasSpeed: false, hasBrightness: false, hasDirection: false, hasRandom: false, hasColor: false),
   ];
 
   static K743LedMode? modeByHwId(int hwMode) {

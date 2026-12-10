@@ -32,8 +32,10 @@ class K743LedState {
   int sleepMinutes;
 
   factory K743LedState.fromRaw(Uint8List raw) {
-    final hwModeRaw = raw[0x0A] != 0 ? raw[0x0A] : raw[0x21];
-    final hwMode = hwModeRaw == 0 ? 5 : hwModeRaw;
+    final hasTable = raw[0x38] == 0xFF && raw[0x39] == 0xFF;
+    final hwMode = hasTable
+        ? raw[0x0A]
+        : (raw[0x0A] != 0 ? raw[0x0A] : (raw[0x21] != 0 ? raw[0x21] : 5));
     final uiIdx = K743Layout.ledModes.indexWhere((m) => m.hwMode == hwMode);
 
     int colorSlot;
@@ -90,6 +92,7 @@ class K743LedState {
     out[0x02] = debounceLevel & 0xFF;
     out[0x03] = debounceLevel & 0xFF;
     out[0x05] = 0x00;
+    out[0x09] = hwMode == 29 ? 0x01 : 0x00; // GaoshouIndex (18) flag
     out[0x0A] = hwMode & 0xFF;
     out[0x16] = tapDelay & 0xFF;
     out[0x18] = sleepMinutes & 0xFF;
