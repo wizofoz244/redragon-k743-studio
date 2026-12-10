@@ -278,5 +278,36 @@ void main() {
         throwsUnsupportedError,
       );
     });
+
+    test('calibrateRgb24 & buildCalibratedRgbTable scale channels and write 5A A5',
+        () async {
+      final cal = K743Protocol.calibrateRgb24(
+        0xFFFFFF,
+        rGain: 0.84,
+        gGain: 1.0,
+        bGain: 0.96,
+      );
+      expect((cal >> 16) & 0xFF, (255 * 0.84).round());
+      expect((cal >> 8) & 0xFF, 255);
+      expect(cal & 0xFF, (255 * 0.96).round());
+
+      final table = K743Protocol.buildCalibratedRgbTable(
+        [0xFF0000, 0x00FF00, 0x0000FF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF],
+        rGain: 0.84,
+        gGain: 1.0,
+        bGain: 0.96,
+      );
+      expect(table.length, 512);
+      expect(table[0x1FE], 0x5A);
+      expect(table[0x1FF], 0xA5);
+
+      await proto.setRgbTable(table);
+      final readBack = await proto.getRgbTable();
+      expect(readBack[0], (255 * 0.84).round());
+      expect(readBack[1], 0);
+      expect(readBack[2], 0);
+      expect(readBack[0x1FE], 0x5A);
+      expect(readBack[0x1FF], 0xA5);
+    });
   });
 }

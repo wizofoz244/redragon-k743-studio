@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../../protocol/k743_layout.dart';
+import '../../protocol/k743_protocol.dart';
 import '../../state/studio_controller.dart';
 import '../widgets/keyboard_canvas.dart';
 
@@ -153,6 +154,8 @@ class LightingTab extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 18),
+          _buildCalibrationCard(),
+          const SizedBox(height: 18),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(18),
@@ -243,6 +246,154 @@ class LightingTab extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildCalibrationCard() {
+    final calWhite = K743Protocol.calibrateRgb24(
+      0xFFFFFF,
+      rGain: controller.rGain,
+      gGain: controller.gGain,
+      bGain: controller.bGain,
+    );
+    final wr = (calWhite >> 16) & 0xFF;
+    final wg = (calWhite >> 8) & 0xFF;
+    final wb = calWhite & 0xFF;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.tonality, color: Colors.white),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'White-Balance Calibration (Per-Channel RGB Gain)',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.tonalIcon(
+                  onPressed: controller.isConnected && !controller.busy
+                      ? controller.uploadCalibratedPalette
+                      : null,
+                  icon: const Icon(Icons.colorize),
+                  label: const Text('Apply to 7-Color Palette'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Compensates for warm/pinkish SMD LED white tint. Scales Per-Key Custom RGB and the 7-slot color palette used by color-slot effects (firmware Rainbow/Prism/Aurora cycles are hardware-fixed).',
+              style: TextStyle(fontSize: 12, color: Colors.white70),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 20,
+              runSpacing: 10,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SizedBox(
+                  width: 220,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Red Gain: ${(controller.rGain * 100).round()}%'),
+                      Slider(
+                        activeColor: const Color(0xFFE53935),
+                        value: controller.rGain,
+                        min: 0.4,
+                        max: 1.0,
+                        divisions: 60,
+                        onChanged: (v) => controller.setWhiteBalance(rGain: v),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(
+                  width: 220,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Green Gain: ${(controller.gGain * 100).round()}%'),
+                      Slider(
+                        activeColor: const Color(0xFF00E676),
+                        value: controller.gGain,
+                        min: 0.4,
+                        max: 1.0,
+                        divisions: 60,
+                        onChanged: (v) => controller.setWhiteBalance(gGain: v),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(
+                  width: 220,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Blue Gain: ${(controller.bGain * 100).round()}%'),
+                      Slider(
+                        activeColor: const Color(0xFF2979FF),
+                        value: controller.bGain,
+                        min: 0.4,
+                        max: 1.0,
+                        divisions: 60,
+                        onChanged: (v) => controller.setWhiteBalance(bGain: v),
+                      ),
+                    ],
+                  ),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 24,
+                          height: 24,
+                          decoration: BoxDecoration(
+                            color: Color(0xFF000000 | calWhite),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: Colors.white38),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'White -> ($wr, $wg, $wb)',
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        OutlinedButton(
+                          onPressed: controller.applyNeutralWhitePreset,
+                          child: const Text('Neutral White (84/100/96)'),
+                        ),
+                        OutlinedButton(
+                          onPressed: controller.resetWhiteBalance,
+                          child: const Text('Reset 100%'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

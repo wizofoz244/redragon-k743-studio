@@ -34,6 +34,18 @@ class StudioController extends ChangeNotifier {
     for (final k in K743Layout.keys) k.matrixIndex: 0x00B0FF,
   };
   int _selectedPaintColor = 0xE53935;
+  double _rGain = 1.0;
+  double _gGain = 1.0;
+  double _bGain = 1.0;
+  final List<int> _paletteColors = [
+    0xFF0000,
+    0xFF8000,
+    0xFFFF00,
+    0x00FF00,
+    0x00FFFF,
+    0x0080FF,
+    0xFFFFFF,
+  ];
 
   // Matrix layers (4 x 512B)
   final List<Uint8List> _matrixLayers = List.generate(K743Constants.layerCount, (i) {
@@ -104,6 +116,10 @@ class StudioController extends ChangeNotifier {
 
   Map<int, int> get perKeyColors => Map.unmodifiable(_perKeyColors);
   int get selectedPaintColor => _selectedPaintColor;
+  double get rGain => _rGain;
+  double get gGain => _gGain;
+  double get bGain => _bGain;
+  List<int> get paletteColors => List.unmodifiable(_paletteColors);
   int get activeLayer => _activeLayer;
   int get selectedKeyNum => _selectedKeyNum;
   Uint8List get activeLayerBuffer => _matrixLayers[_activeLayer];
@@ -376,6 +392,54 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setWhiteBalance({double? rGain, double? gGain, double? bGain}) {
+    if (rGain != null) _rGain = rGain.clamp(0.4, 1.0);
+    if (gGain != null) _gGain = gGain.clamp(0.4, 1.0);
+    if (bGain != null) _bGain = bGain.clamp(0.4, 1.0);
+    notifyListeners();
+  }
+
+  void applyNeutralWhitePreset() {
+    _rGain = 0.84;
+    _gGain = 1.0;
+    _bGain = 0.96;
+    notifyListeners();
+  }
+
+  void resetWhiteBalance() {
+    _rGain = 1.0;
+    _gGain = 1.0;
+    _bGain = 1.0;
+    notifyListeners();
+  }
+
+  Future<void> uploadCalibratedPalette() async {
+    final proto = _protocol;
+    if (proto == null || !isConnected) {
+      _errorMessage = 'Connect keyboard or enable Simulator Mode first.';
+      notifyListeners();
+      return;
+    }
+    _clearMessages();
+    _busy = true;
+    notifyListeners();
+    try {
+      final table = K743Protocol.buildCalibratedRgbTable(
+        _paletteColors,
+        rGain: _rGain,
+        gGain: _gGain,
+        bGain: _bGain,
+      );
+      await proto.setRgbTable(table);
+      _statusMessage = 'Applied calibrated 7-color palette to hardware effects.';
+    } catch (e) {
+      _errorMessage = 'Palette upload failed: $e';
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> uploadPerKeyRgb() async {
     final proto = _protocol;
     if (proto == null || !isConnected) {
@@ -387,11 +451,20 @@ class StudioController extends ChangeNotifier {
     _busy = true;
     notifyListeners();
     try {
-      await proto.setPerKeyRgb(_perKeyColors);
+      final calibrated = {
+        for (final e in _perKeyColors.entries)
+          e.key: K743Protocol.calibrateRgb24(
+            e.value,
+            rGain: _rGain,
+            gGain: _gGain,
+            bGain: _bGain,
+          ),
+      };
+      await proto.setPerKeyRgb(calibrated);
       // Also switch LED mode to Per-Key Custom (hwMode 29)
       updateLedDraft(hwMode: 29);
       await applyLedConfig();
-      _statusMessage = 'Uploaded Per-Key RGB map.';
+      _statusMessage = 'Uploaded calibrated Per-Key RGB map.';
     } catch (e) {
       _errorMessage = 'Per-key RGB upload failed: $e';
     } finally {

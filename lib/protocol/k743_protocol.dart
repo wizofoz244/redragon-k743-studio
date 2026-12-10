@@ -548,6 +548,43 @@ class K743Protocol {
     );
   }
 
+  /// Scales an 0xRRGGBB color by per-channel white-balance gains (0.0..1.0).
+  static int calibrateRgb24(
+    int rgb24, {
+    double rGain = 1.0,
+    double gGain = 1.0,
+    double bGain = 1.0,
+  }) {
+    final r = (((rgb24 >> 16) & 0xFF) * rGain).round().clamp(0, 255);
+    final g = (((rgb24 >> 8) & 0xFF) * gGain).round().clamp(0, 255);
+    final b = ((rgb24 & 0xFF) * bGain).round().clamp(0, 255);
+    return (r << 16) | (g << 8) | b;
+  }
+
+  /// Builds a 512-byte SetLedRgbTab buffer applying [rGain]/[gGain]/[bGain]
+  /// across all 20 modes x 7 color slots, with the required 0x5A 0xA5 footer.
+  static Uint8List buildCalibratedRgbTable(
+    List<int> palette7, {
+    double rGain = 1.0,
+    double gGain = 1.0,
+    double bGain = 1.0,
+  }) {
+    final buf = Uint8List(K743Constants.ledRgbTabLength);
+    for (var m = 0; m < 20; m++) {
+      for (var c = 0; c < 7; c++) {
+        final raw = c < palette7.length ? palette7[c] : 0xFFFFFF;
+        final cal = calibrateRgb24(raw, rGain: rGain, gGain: gGain, bGain: bGain);
+        final off = (m * 7 + c) * 3;
+        buf[off] = (cal >> 16) & 0xFF;
+        buf[off + 1] = (cal >> 8) & 0xFF;
+        buf[off + 2] = cal & 0xFF;
+      }
+    }
+    buf[0x1FE] = K743Constants.magicByte0;
+    buf[0x1FF] = K743Constants.magicByte1;
+    return buf;
+  }
+
   Future<Uint8List> getPerKeyRgb() async {
     if (transport.isWireless24g) {
       return _read3632(
