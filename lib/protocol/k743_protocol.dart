@@ -100,11 +100,31 @@ class K743Protocol {
     this.transport, {
     this.ioDelay = const Duration(milliseconds: 20),
     this.ackTimeout = const Duration(seconds: 8),
+    this.wirelessAckTimeout = const Duration(milliseconds: 2500),
   });
 
   final K743Transport transport;
   final Duration ioDelay;
   final Duration ackTimeout;
+  final Duration wirelessAckTimeout;
+
+  static int compute3632Checksum(Uint8List pkt20) =>
+      K743WirelessPacket.checksum(pkt20);
+
+  static Uint8List build3632Packet({
+    required int cmd,
+    required int totalPackets,
+    required int packetIndex,
+    required int subCmd,
+    Uint8List? payload,
+  }) =>
+      K743WirelessPacket.build(
+        cmd: cmd,
+        totalPackets: totalPackets,
+        packetIndex: packetIndex,
+        subCmd: subCmd,
+        payload: payload,
+      );
 
   static Uint8List buildFeaturePacket({
     required int cmd,
@@ -207,7 +227,179 @@ class K743Protocol {
     return out;
   }
 
+  Future<void> _write3632({
+    required int cmd,
+    required int subCmd,
+    required Uint8List data,
+    bool waitForAck = true,
+  }) async {
+    final totalPackets = data.isEmpty
+        ? 1
+        : (data.length + K743Constants.wirelessChunkMax - 1) ~/
+            K743Constants.wirelessChunkMax;
+
+    for (var pktIdx = 0; pktIdx < totalPackets; pktIdx++) {
+      final start = pktIdx * K743Constants.wirelessChunkMax;
+      final end =
+          (start + K743Constants.wirelessChunkMax).clamp(0, data.length);
+      final chunk = data.isEmpty ? Uint8List(0) : data.sublist(start, end);
+      final pkt = build3632Packet(
+        cmd: cmd,
+        totalPackets: totalPackets,
+        packetIndex: pktIdx,
+        subCmd: subCmd,
+        payload: chunk,
+      );
+
+      if (!waitForAck) {
+        if (ioDelay > Duration.zero) {
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+        }
+        await transport.sendOutputReport(K743Constants.wirelessReportId, pkt);
+        continue;
+      }
+
+      var acked = false;
+      for (var attempt = 0; attempt < 5; attempt++) {
+        if (ioDelay > Duration.zero) {
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+        }
+        final ackFuture = _waitFor3632Ack(cmd: cmd, packetIndex: pktIdx);
+        await transport.sendOutputReport(K743Constants.wirelessReportId, pkt);
+        final ack = await ackFuture;
+        if (ack != null && (ack[2] & 0x80) == 0) {
+          acked = true;
+          break;
+        }
+      }
+      if (!acked) {
+        throw StateError(
+          '2.4G write ACK failed (cmd=0x${cmd.toRadixString(16).toUpperCase()}, pkt=$pktIdx/$totalPackets)',
+        );
+      }
+    }
+  }
+
+  Future<Uint8List?> _waitFor3632Ack({
+    required int cmd,
+    required int packetIndex,
+  }) async {
+    try {
+      return await transport.inputReports
+          .where((r) =>
+              r.length >= K743Constants.wirelessReportLength &&
+              r[0] == K743Constants.wirelessReportId &&
+              r[1] == (cmd & 0xFF) &&
+              ((r[2] & 0x80) != 0 || r[3] == (packetIndex & 0xFF)))
+          .first
+          .timeout(wirelessAckTimeout);
+    } on TimeoutException {
+      return null;
+    }
+  }
+
+  Future<Uint8List> _read3632({
+    required int readCmd,
+    required int subCmd,
+    required int length,
+  }) async {
+    final req = build3632Packet(
+      cmd: readCmd,
+      totalPackets: 0x01,
+      packetIndex: 0x00,
+      subCmd: subCmd,
+    );
+
+    Object? lastError;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final out = Uint8List(length);
+      final seen = <int>{};
+      int? expectedTotal;
+      final completer = Completer<Uint8List>();
+      Timer? timer;
+      late final StreamSubscription<Uint8List> sub;
+
+      void armTimer() {
+        timer?.cancel();
+        timer = Timer(wirelessAckTimeout, () {
+          if (!completer.isCompleted) {
+            completer.completeError(
+              TimeoutException(
+                '2.4G read timed out (cmd=0x${readCmd.toRadixString(16).toUpperCase()})',
+              ),
+            );
+          }
+        });
+      }
+
+      sub = transport.inputReports.listen((r) {
+        if (r.length < K743Constants.wirelessReportLength ||
+            r[0] != K743Constants.wirelessReportId ||
+            r[1] != (readCmd & 0xFF)) {
+          return;
+        }
+        if ((r[2] & 0x80) != 0) return;
+        if (!K743WirelessPacket.verifyChecksum(r)) return;
+
+        final totalPkts = r[2] & 0x7F;
+        final pktIdx = r[3];
+        final chunkLen = (r[4] & 0x0F).clamp(0, K743Constants.wirelessChunkMax);
+        expectedTotal ??= totalPkts;
+
+        if (!seen.contains(pktIdx)) {
+          seen.add(pktIdx);
+          final dstStart = pktIdx * K743Constants.wirelessChunkMax;
+          for (var k = 0; k < chunkLen && dstStart + k < length; k++) {
+            out[dstStart + k] = r[5 + k];
+          }
+        }
+
+        armTimer();
+        if (expectedTotal == 0 || seen.length >= expectedTotal!) {
+          timer?.cancel();
+          if (!completer.isCompleted) {
+            completer.complete(out);
+          }
+        }
+      });
+
+      armTimer();
+      try {
+        if (ioDelay > Duration.zero) {
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+        }
+        await transport.sendOutputReport(K743Constants.wirelessReportId, req);
+        final res = await completer.future;
+        await sub.cancel();
+        timer?.cancel();
+        return res;
+      } catch (e) {
+        lastError = e;
+        await sub.cancel();
+        timer?.cancel();
+      }
+    }
+    throw StateError('2.4G read failed after 3 attempts: $lastError');
+  }
+
+  Future<bool> checkWirelessOnline() async {
+    if (!transport.isWireless24g) return true;
+    final res = await _read3632(
+      readCmd: K743Constants.cmd3632Online,
+      subCmd: 0x00,
+      length: 1,
+    );
+    return res.isNotEmpty && res[0] != 0;
+  }
+
   Future<List<int>> getPassword() async {
+    if (transport.isWireless24g) {
+      return _read3632(
+        readCmd: K743Constants.cmd3632Password,
+        subCmd: 0x00,
+        length: 6,
+      );
+    }
     return readData(
       cmd: K743Constants.cmdPassword,
       subCmd: 0x01,
@@ -248,6 +440,14 @@ class K743Protocol {
 
   Future<void> syncClock([DateTime? now]) async {
     final payload = buildClockPayload(now ?? DateTime.now());
+    if (transport.isWireless24g) {
+      await _write3632(
+        cmd: K743Constants.cmd3632ScreenParam,
+        subCmd: 0x00,
+        data: payload,
+      );
+      return;
+    }
     await writeData(
       cmd: K743Constants.cmdScreenParam,
       subCmd: 0x00,
@@ -257,11 +457,17 @@ class K743Protocol {
 
   Future<K743LedState> getLedConfig() async {
     for (var attempt = 0; attempt < 5; attempt++) {
-      final buf = await readData(
-        cmd: K743Constants.cmdLed,
-        subCmd: 0x00,
-        length: K743Constants.ledConfigLength,
-      );
+      final buf = transport.isWireless24g
+          ? await _read3632(
+              readCmd: K743Constants.cmd3632Led | 0x40,
+              subCmd: 0x00,
+              length: K743Constants.ledConfigLength,
+            )
+          : await readData(
+              cmd: K743Constants.cmdLed,
+              subCmd: 0x00,
+              length: K743Constants.ledConfigLength,
+            );
       if (buf.length == K743Constants.ledConfigLength &&
           buf[0x7E] == K743Constants.magicByte0 &&
           buf[0x7F] == K743Constants.magicByte1) {
@@ -280,6 +486,14 @@ class K743Protocol {
 
   Future<void> setLedConfig(K743LedState state) async {
     final raw = state.toRawBuffer();
+    if (transport.isWireless24g) {
+      await _write3632(
+        cmd: K743Constants.cmd3632Led,
+        subCmd: 0x00,
+        data: raw,
+      );
+      return;
+    }
     await writeData(
       cmd: K743Constants.cmdLed,
       subCmd: 0x00,
@@ -288,6 +502,13 @@ class K743Protocol {
   }
 
   Future<Uint8List> getRgbTable() async {
+    if (transport.isWireless24g) {
+      return _read3632(
+        readCmd: K743Constants.cmd3632LedRgbTab | 0x40,
+        subCmd: 0x00,
+        length: K743Constants.ledRgbTabLength,
+      );
+    }
     return readData(
       cmd: K743Constants.cmdLedRgbTab,
       subCmd: 0x00,
@@ -303,6 +524,14 @@ class K743Protocol {
     }
     buf[0x1FE] = K743Constants.magicByte0;
     buf[0x1FF] = K743Constants.magicByte1;
+    if (transport.isWireless24g) {
+      await _write3632(
+        cmd: K743Constants.cmd3632LedRgbTab,
+        subCmd: 0x00,
+        data: buf,
+      );
+      return;
+    }
     await writeData(
       cmd: K743Constants.cmdLedRgbTab,
       subCmd: 0x00,
@@ -311,6 +540,13 @@ class K743Protocol {
   }
 
   Future<Uint8List> getPerKeyRgb() async {
+    if (transport.isWireless24g) {
+      return _read3632(
+        readCmd: K743Constants.cmd3632GameRgb | 0x40,
+        subCmd: 0x00,
+        length: K743Constants.gameRgbLength,
+      );
+    }
     return readData(
       cmd: K743Constants.cmdGameRgb,
       subCmd: 0x00,
@@ -318,7 +554,7 @@ class K743Protocol {
     );
   }
 
-  /// Packs per-key RGB map (matrixIndex -> 0xRRGGBB) into 378 planar bytes and writes cmd 0x06.
+  /// Packs per-key RGB map (matrixIndex -> 0xRRGGBB) into 378 planar bytes and writes cmd 0x06 (or 0x02 in 2.4G).
   Future<void> setPerKeyRgb(Map<int, int> keyColors) async {
     final buf = Uint8List(K743Constants.gameRgbLength);
     for (final entry in keyColors.entries) {
@@ -328,6 +564,14 @@ class K743Protocol {
       buf[idx] = (argb >> 16) & 0xFF;
       buf[K743Constants.gameRgbPlaneLength + idx] = (argb >> 8) & 0xFF;
       buf[K743Constants.gameRgbPlaneLength * 2 + idx] = argb & 0xFF;
+    }
+    if (transport.isWireless24g) {
+      await _write3632(
+        cmd: K743Constants.cmd3632GameRgb,
+        subCmd: 0x00,
+        data: buf,
+      );
+      return;
     }
     await writeData(
       cmd: K743Constants.cmdGameRgb,
@@ -339,6 +583,13 @@ class K743Protocol {
   Future<Uint8List> getMatrixLayer(int layer) async {
     if (layer < 0 || layer >= K743Constants.layerCount) {
       throw ArgumentError.value(layer, 'layer');
+    }
+    if (transport.isWireless24g) {
+      return _read3632(
+        readCmd: K743Constants.cmd3632Matrix | 0x40,
+        subCmd: layer,
+        length: K743Constants.matrixLayerLength,
+      );
     }
     return readData(
       cmd: K743Constants.cmdMatrix,
@@ -360,6 +611,14 @@ class K743Protocol {
     buf[509] = 0x00;
     buf[510] = K743Constants.magicByte0;
     buf[511] = K743Constants.magicByte1;
+    if (transport.isWireless24g) {
+      await _write3632(
+        cmd: K743Constants.cmd3632Matrix,
+        subCmd: layer,
+        data: buf,
+      );
+      return;
+    }
     await writeData(
       cmd: K743Constants.cmdMatrix,
       subCmd: layer,
@@ -444,6 +703,11 @@ class K743Protocol {
     void Function(int sentChunks, int totalChunks, int currentFrame)? onProgress,
     CancelToken? cancelToken,
   }) async {
+    if (transport.isWireless24g) {
+      throw UnsupportedError(
+        'TFT image/GIF upload requires Wired USB-C mode (PID 0x019D).',
+      );
+    }
     if (framesRgb565Be.isEmpty ||
         framesRgb565Be.length > K743Constants.screenMaxFrames) {
       throw ArgumentError(
@@ -571,6 +835,15 @@ class K743Protocol {
   }
 
   Future<void> factoryReset() async {
+    if (transport.isWireless24g) {
+      await _write3632(
+        cmd: K743Constants.cmd3632Reset,
+        subCmd: 0x00,
+        data: Uint8List(0),
+        waitForAck: false,
+      );
+      return;
+    }
     await writeData(
       cmd: K743Constants.cmdReset,
       subCmd: 0x00,

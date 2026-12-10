@@ -212,17 +212,38 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
                           ),
                         ],
                       ),
-                    ] else
+                    ] else ...[
+                      if (c.isWireless24g) ...[
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF1A2636),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: const Color(0xFF26C6DA).withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: const Text(
+                            'TFT image/GIF upload requires Wired USB-C mode (PID 0x019D). Clock Sync (cmd 0x0B), Lighting, Keymaps, and Settings all work over 2.4GHz.',
+                            style: TextStyle(fontSize: 12, color: Colors.white70),
+                          ),
+                        ),
+                      ],
                       SizedBox(
                         width: double.infinity,
                         child: FilledButton.icon(
-                          onPressed: c.isConnected && !c.busy
+                          onPressed: c.isConnected &&
+                                  !c.busy &&
+                                  c.supportsTftUpload
                               ? c.uploadScreenFrames
                               : null,
                           icon: const Icon(Icons.send_to_mobile),
                           label: const Text('Upload to Keyboard TFT'),
                         ),
                       ),
+                    ],
                   ],
                 ),
               ),

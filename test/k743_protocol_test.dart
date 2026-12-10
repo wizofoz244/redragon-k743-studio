@@ -167,4 +167,115 @@ void main() {
       expect(mock.gifCommitCount, 0);
     });
   });
+
+  group('K743Protocol (2.4GHz Wireless CDev3632)', () {
+    late MockK743Transport mock;
+    late K743Protocol proto;
+
+    setUp(() async {
+      mock = MockK743Transport(simulateWireless24g: true);
+      await mock.connect();
+      proto = K743Protocol(mock, ioDelay: Duration.zero);
+    });
+
+    tearDown(() {
+      mock.dispose();
+    });
+
+    test('computes 8-bit additive checksum across bytes 0..18 including 0x13',
+        () {
+      final pkt = K743Protocol.build3632Packet(
+        cmd: 0x05,
+        totalPackets: 1,
+        packetIndex: 0,
+        subCmd: 0,
+      );
+      expect(pkt.length, 20);
+      expect(pkt[0], 0x13);
+      expect(pkt[1], 0x05);
+      expect(pkt[2], 0x01);
+      expect(pkt[3], 0x00);
+      expect(pkt[4], 0x00);
+      // 0x13 + 0x05 + 0x01 = 0x19
+      expect(pkt[19], 0x19);
+      expect(K743WirelessPacket.verifyChecksum(pkt), isTrue);
+    });
+
+    test('verifyPassword (0x05) and checkWirelessOnline (0x07)', () async {
+      expect(await proto.checkWirelessOnline(), isTrue);
+      expect(await proto.verifyPassword(), isTrue);
+
+      mock.wirelessOnline = false;
+      expect(await proto.checkWirelessOnline(), isFalse);
+    });
+
+    test('syncClock sends 14-byte payload in single Report 0x13 packet (0x0B)',
+        () async {
+      final t = DateTime(2026, 12, 10, 13, 15, 45);
+      await proto.syncClock(t);
+      expect(mock.lastSyncedClock, t);
+      expect(mock.lastClockPayload?.length, 14);
+      expect(mock.lastClockPayload?[10], 4); // Thursday = 4
+    });
+
+    test('getLedConfig / setLedConfig (0x44 / 0x04) reassembles 10 chunks & RMW',
+        () async {
+      final led = await proto.getLedConfig();
+      led.rawBuffer[0x41] = 0x77;
+      led.hwMode = 15;
+      led.brightnessLevel = 5;
+      led.speedLevel = 4;
+      led.colorSlot = 3;
+      led.sleepMinutes = 60;
+
+      await proto.setLedConfig(led);
+      final reloaded = await proto.getLedConfig();
+      expect(reloaded.rawBuffer[0x41], 0x77);
+      expect(reloaded.hwMode, 15);
+      expect(reloaded.brightnessLevel, 5);
+      expect(reloaded.speedLevel, 4);
+      expect(reloaded.colorSlot, 3);
+      expect(reloaded.sleepMinutes, 60);
+      expect(reloaded.rawBuffer[0x7E], 0x5A);
+      expect(reloaded.rawBuffer[0x7F], 0xA5);
+    });
+
+    test('setPerKeyRgb / getPerKeyRgb (0x02 / 0x42) transfers 378 planar bytes',
+        () async {
+      await proto.setPerKeyRgb({0: 0xDEADBEEF & 0xFFFFFF, 89: 0x123456});
+      final raw = await proto.getPerKeyRgb();
+      expect(raw.length, 378);
+      expect(raw[0], 0xAD);
+      expect(raw[126], 0xBE);
+      expect(raw[252], 0xEF);
+      expect(raw[89], 0x12);
+      expect(raw[126 + 89], 0x34);
+      expect(raw[252 + 89], 0x56);
+    });
+
+    test('setMatrixLayer / getMatrixLayer (0x01 / 0x41) transfers 512 bytes',
+        () async {
+      final layer = await proto.getMatrixLayer(2);
+      final code =
+          K743Protocol.encodeStandardKey(hidUsage: 0x04, modifierMask: 0x08); // LWin+A
+      K743Protocol.writeMatrixEntry(layer, 9, code);
+      await proto.setMatrixLayer(2, layer);
+
+      final reloaded = await proto.getMatrixLayer(2);
+      expect(
+        K743Layout.describeKeycode4(K743Protocol.readMatrixEntry(reloaded, 9)),
+        'LWin+A',
+      );
+      expect(reloaded.sublist(508, 512), [0x00, 0x00, 0x5A, 0xA5]);
+    });
+
+    test('uploadScreenAnimation throws UnsupportedError on 2.4GHz wireless',
+        () async {
+      final frame = Uint8List(K743Constants.screenFrameBytes);
+      expect(
+        () => proto.uploadScreenAnimation([frame], delayMs: 80),
+        throwsUnsupportedError,
+      );
+    });
+  });
 }

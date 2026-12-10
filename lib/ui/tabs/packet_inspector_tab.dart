@@ -99,7 +99,12 @@ class _PacketInspectorTabState extends State<PacketInspectorTab> {
                                 : const Color(0xFF26C6DA));
                         final kindLabel = e.kind == HidPacketKind.info
                             ? 'INFO'
-                            : '${e.direction.name.toUpperCase()} ${e.kind == HidPacketKind.feature ? "FEAT" : "IN"}';
+                            : '${e.direction.name.toUpperCase()} ${switch (e.kind) {
+                                HidPacketKind.feature => 'FEAT',
+                                HidPacketKind.output => 'OUT',
+                                HidPacketKind.input => 'IN',
+                                HidPacketKind.info => 'INFO',
+                              }}';
 
                         return Padding(
                           padding: const EdgeInsets.symmetric(vertical: 6),

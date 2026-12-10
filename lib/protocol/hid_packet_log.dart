@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 enum HidPacketDirection { tx, rx }
 
-enum HidPacketKind { feature, input, info }
+enum HidPacketKind { feature, output, input, info }
 
 /// Timestamped entry recorded by a [K743Transport] for the Packet Inspector tab.
 class HidPacketLogEntry {

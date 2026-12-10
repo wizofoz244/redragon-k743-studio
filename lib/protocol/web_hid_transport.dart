@@ -24,6 +24,7 @@ extension type _WebHidDevice(JSObject _) implements JSObject {
   external JSArray<_WebHidCollection> get collections;
   external JSPromise<JSAny?> open();
   external JSPromise<JSAny?> close();
+  external JSPromise<JSAny?> sendReport(int reportId, JSUint8Array data);
   external JSPromise<JSAny?> sendFeatureReport(int reportId, JSUint8Array data);
   external JSPromise<JSDataView> receiveFeatureReport(int reportId);
   external void addEventListener(String type, JSFunction listener);
@@ -34,6 +35,8 @@ extension type _WebHidCollection(JSObject _) implements JSObject {
   external int get usagePage;
   external int get usage;
   external JSArray<JSObject>? get featureReports;
+  external JSArray<JSObject>? get outputReports;
+  external JSArray<JSObject>? get inputReports;
 }
 
 extension type _HidInputReportEvent(JSObject _) implements JSObject {
@@ -47,7 +50,7 @@ extension type _HidConnectionEvent(JSObject _) implements JSObject {
 
 bool get isWebHidSupported => _navigatorHid != null;
 
-/// Chrome WebHID transport for K743SP-PRO-RGB (VID 0x258A, PID 0x019D / 0x0150).
+/// Chrome WebHID transport for K743SP-PRO-RGB (Wired 0x019D + 2.4GHz 0x0150).
 class WebHidTransport implements K743Transport {
   WebHidTransport({this.onUnexpectedDisconnect});
 
@@ -69,6 +72,13 @@ class WebHidTransport implements K743Transport {
 
   @override
   bool get isSimulator => false;
+
+  @override
+  int get productId => _device?.productId ?? K743Constants.wiredProductId;
+
+  @override
+  bool get isWireless24g =>
+      (_device?.productId ?? 0) == K743Constants.wirelessProductId;
 
   @override
   String get deviceName => _device?.productName ?? K743Constants.modelName;
@@ -112,6 +122,17 @@ class WebHidTransport implements K743Transport {
     return options;
   }
 
+  static bool _hasReportId(JSArray<JSObject>? list, int reportId) {
+    if (list == null) return false;
+    for (final rep in list.toDart) {
+      final rid = rep['reportId'];
+      if (rid != null && (rid as JSNumber).toDartInt == reportId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   static int _scoreDevice(_WebHidDevice d) {
     var score = 0;
     for (final c in d.collections.toDart) {
@@ -119,14 +140,12 @@ class WebHidTransport implements K743Transport {
         score += 10;
         if (c.usage == K743Constants.hidUsagePrimary) score += 20;
         if (c.usage == K743Constants.hidUsageSecondary) score += 5;
-        final fr = c.featureReports;
-        if (fr != null) {
-          for (final rep in fr.toDart) {
-            final rid = rep['reportId'];
-            if (rid != null && (rid as JSNumber).toDartInt == K743Constants.reportId) {
-              score += 50;
-            }
-          }
+        if (_hasReportId(c.featureReports, K743Constants.reportId)) {
+          score += 50;
+        }
+        if (_hasReportId(c.outputReports, K743Constants.wirelessReportId) ||
+            _hasReportId(c.inputReports, K743Constants.wirelessReportId)) {
+          score += 50;
         }
       }
     }
@@ -161,17 +180,21 @@ class WebHidTransport implements K743Transport {
 
     _inputListener = ((JSObject ev) {
       final event = _HidInputReportEvent(ev);
-      if (event.reportId != K743Constants.reportId) return;
+      final rid = event.reportId;
+      if (rid != K743Constants.reportId &&
+          rid != K743Constants.wirelessReportId) {
+        return;
+      }
       final view = event.data.toDart;
       final raw = view.buffer.asUint8List(view.offsetInBytes, view.lengthInBytes);
-      final normalized = _normalizeInputReport(event.reportId, raw);
-      _record(
-        HidPacketDirection.rx,
-        HidPacketKind.input,
-        event.reportId,
-        normalized,
-        'IN cmd=0x${normalized[1].toRadixString(16).toUpperCase()} chk=${normalized[4]}',
-      );
+      final targetLen = rid == K743Constants.wirelessReportId
+          ? K743Constants.wirelessReportLength
+          : K743Constants.inputReportLength;
+      final normalized = _normalizeReport(rid, raw, targetLen);
+      final summary = rid == K743Constants.wirelessReportId
+          ? '2.4G IN cmd=0x${normalized[1].toRadixString(16).toUpperCase()} pkt=${normalized[3]}'
+          : 'IN cmd=0x${normalized[1].toRadixString(16).toUpperCase()} chk=${normalized[4]}';
+      _record(HidPacketDirection.rx, HidPacketKind.input, rid, normalized, summary);
       if (!_inputController.isClosed) {
         _inputController.add(normalized);
       }
@@ -195,12 +218,17 @@ class WebHidTransport implements K743Transport {
     }).toJS;
     hid.addEventListener('disconnect', _disconnectListener!);
 
+    final modeTag = chosen.productId == K743Constants.wirelessProductId
+        ? '2.4GHz Wireless'
+        : 'Wired USB-C';
     _record(
       HidPacketDirection.rx,
       HidPacketKind.info,
-      K743Constants.reportId,
+      chosen.productId == K743Constants.wirelessProductId
+          ? K743Constants.wirelessReportId
+          : K743Constants.reportId,
       Uint8List(0),
-      'Connected: ${chosen.productName} (VID=0x${chosen.vendorId.toRadixString(16).toUpperCase()}, PID=0x${chosen.productId.toRadixString(16).toUpperCase()})',
+      'Connected ($modeTag): ${chosen.productName} (VID=0x${chosen.vendorId.toRadixString(16).toUpperCase()}, PID=0x${chosen.productId.toRadixString(16).toUpperCase()})',
     );
   }
 
@@ -215,26 +243,13 @@ class WebHidTransport implements K743Transport {
     _disconnectListener = null;
   }
 
-  static Uint8List _normalizeInputReport(int reportId, Uint8List raw) {
-    if (raw.length == K743Constants.inputReportLength && raw[0] == reportId) {
+  static Uint8List _normalizeReport(int reportId, Uint8List raw, int totalLen) {
+    if (raw.length == totalLen && raw[0] == reportId) {
       return Uint8List.fromList(raw);
     }
-    final out = Uint8List(K743Constants.inputReportLength);
+    final out = Uint8List(totalLen);
     out[0] = reportId;
-    final copyLen = raw.length.clamp(0, K743Constants.inputReportLength - 1);
-    for (var i = 0; i < copyLen; i++) {
-      out[1 + i] = raw[i];
-    }
-    return out;
-  }
-
-  static Uint8List _normalizeFeatureReport(int reportId, Uint8List raw) {
-    if (raw.length == K743Constants.featureReportLength && raw[0] == reportId) {
-      return Uint8List.fromList(raw);
-    }
-    final out = Uint8List(K743Constants.featureReportLength);
-    out[0] = reportId;
-    final copyLen = raw.length.clamp(0, K743Constants.featureReportLength - 1);
+    final copyLen = raw.length.clamp(0, totalLen - 1);
     for (var i = 0; i < copyLen; i++) {
       out[1 + i] = raw[i];
     }
@@ -282,7 +297,11 @@ class WebHidTransport implements K743Transport {
     }
     final view = (await dev.receiveFeatureReport(reportId).toDart).toDart;
     final raw = view.buffer.asUint8List(view.offsetInBytes, view.lengthInBytes);
-    final normalized = _normalizeFeatureReport(reportId, raw);
+    final normalized = _normalizeReport(
+      reportId,
+      raw,
+      K743Constants.featureReportLength,
+    );
     final len = normalized[6] | (normalized[7] << 8);
     _record(
       HidPacketDirection.rx,
@@ -292,6 +311,27 @@ class WebHidTransport implements K743Transport {
       'RX cmd=0x${normalized[1].toRadixString(16).toUpperCase()} len=$len',
     );
     return normalized;
+  }
+
+  @override
+  Future<void> sendOutputReport(int reportId, Uint8List fullReport) async {
+    final dev = _device;
+    if (!isConnected || dev == null) {
+      throw StateError('WebHID device not connected');
+    }
+    if (fullReport.isEmpty || fullReport[0] != reportId) {
+      throw ArgumentError('Output report byte[0] must match reportId');
+    }
+    // WebHID prepends reportId automatically; pass bytes 1..end.
+    final payload = Uint8List.sublistView(fullReport, 1);
+    _record(
+      HidPacketDirection.tx,
+      HidPacketKind.output,
+      reportId,
+      fullReport,
+      '2.4G TX cmd=0x${fullReport[1].toRadixString(16).toUpperCase()} pkt=${fullReport[3]}/${fullReport[2]}',
+    );
+    await dev.sendReport(reportId, payload.toJS).toDart;
   }
 
   @override

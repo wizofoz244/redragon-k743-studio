@@ -4,10 +4,55 @@ import 'hid_packet_log.dart';
 import 'k743_constants.dart';
 import 'k743_layout.dart';
 
+/// Shared 20-byte packet codec for the 2.4GHz Wireless CDev3632 protocol (Report 0x13).
+class K743WirelessPacket {
+  K743WirelessPacket._();
+
+  static int checksum(Uint8List pkt20) {
+    var sum = 0;
+    for (var i = 0; i < K743Constants.wirelessReportLength - 1; i++) {
+      sum += pkt20[i];
+    }
+    return sum & 0xFF;
+  }
+
+  static bool verifyChecksum(Uint8List pkt20) {
+    if (pkt20.length < K743Constants.wirelessReportLength) return false;
+    return checksum(pkt20) == pkt20[K743Constants.wirelessReportLength - 1];
+  }
+
+  static Uint8List build({
+    required int cmd,
+    required int totalPackets,
+    required int packetIndex,
+    required int subCmd,
+    Uint8List? payload,
+  }) {
+    final pkt = Uint8List(K743Constants.wirelessReportLength);
+    final chunkLen = payload == null
+        ? 0
+        : payload.length.clamp(0, K743Constants.wirelessChunkMax);
+    pkt[0] = K743Constants.wirelessReportId;
+    pkt[1] = cmd & 0xFF;
+    pkt[2] = totalPackets & 0xFF;
+    pkt[3] = packetIndex & 0xFF;
+    pkt[4] = ((subCmd & 0x0F) << 4) | (chunkLen & 0x0F);
+    if (payload != null) {
+      for (var i = 0; i < chunkLen; i++) {
+        pkt[5 + i] = payload[i];
+      }
+    }
+    pkt[19] = checksum(pkt);
+    return pkt;
+  }
+}
+
 /// Abstract HID transport enabling WebHID in Chrome and mock/FFI backends on desktop.
 abstract class K743Transport {
   bool get isConnected;
   bool get isSimulator;
+  int get productId;
+  bool get isWireless24g;
   String get deviceName;
   Stream<Uint8List> get inputReports;
   ValueNotifier<List<HidPacketLogEntry>> get logs;
@@ -21,17 +66,27 @@ abstract class K743Transport {
   /// Receives a normalized 520-byte feature report (index 0 equals [reportId]).
   Future<Uint8List> receiveFeatureReport(int reportId);
 
+  /// Sends a full output report (index 0 must equal [reportId]).
+  Future<void> sendOutputReport(int reportId, Uint8List fullReport);
+
   void clearLogs();
   void dispose();
 }
 
 /// Full in-memory hardware simulator for offline testing and packet inspection.
 class MockK743Transport implements K743Transport {
-  MockK743Transport({this.ioDelay = Duration.zero}) {
+  MockK743Transport({
+    this.ioDelay = Duration.zero,
+    this.simulateWireless24g = false,
+    this.wirelessOnline = true,
+  }) {
     _initDefaults();
   }
 
   final Duration ioDelay;
+  final bool simulateWireless24g;
+  bool wirelessOnline;
+
   final StreamController<Uint8List> _inputController =
       StreamController<Uint8List>.broadcast();
   final HidPacketLogBuffer _logBuffer = HidPacketLogBuffer();
@@ -93,7 +148,6 @@ class MockK743Transport implements K743Transport {
     _rgbTab[0x1FF] = K743Constants.magicByte1;
 
     _gameRgb = Uint8List(K743Constants.gameRgbLength);
-    // Subtle crimson WASD + cyan arrows default for simulator
     for (final k in K743Layout.keys) {
       final m = k.matrixIndex;
       if (['W', 'A', 'S', 'D'].contains(k.label)) {
@@ -117,7 +171,7 @@ class MockK743Transport implements K743Transport {
           } else if (k.isWheel) {
             buf[off] = 0x02;
             buf[off + 2] = 0x00;
-            buf[off + 3] = 0xE2; // Mute press
+            buf[off + 3] = 0xE2;
           } else {
             buf[off] = 0x00;
             buf[off + 1] = 0x00;
@@ -161,7 +215,17 @@ class MockK743Transport implements K743Transport {
   bool get isSimulator => true;
 
   @override
-  String get deviceName => '${K743Constants.modelName} (Simulator)';
+  int get productId => simulateWireless24g
+      ? K743Constants.wirelessProductId
+      : K743Constants.wiredProductId;
+
+  @override
+  bool get isWireless24g => simulateWireless24g;
+
+  @override
+  String get deviceName => simulateWireless24g
+      ? '${K743Constants.modelName} (2.4G Sim)'
+      : '${K743Constants.modelName} (Simulator)';
 
   @override
   Stream<Uint8List> get inputReports => _inputController.stream;
@@ -172,9 +236,11 @@ class MockK743Transport implements K743Transport {
     _record(
       HidPacketDirection.rx,
       HidPacketKind.info,
-      K743Constants.reportId,
+      simulateWireless24g
+          ? K743Constants.wirelessReportId
+          : K743Constants.reportId,
       Uint8List(0),
-      'Simulator connected',
+      'Simulator connected (${simulateWireless24g ? "2.4GHz" : "Wired"})',
     );
   }
 
@@ -184,7 +250,9 @@ class MockK743Transport implements K743Transport {
     _record(
       HidPacketDirection.rx,
       HidPacketKind.info,
-      K743Constants.reportId,
+      simulateWireless24g
+          ? K743Constants.wirelessReportId
+          : K743Constants.reportId,
       Uint8List(0),
       'Simulator disconnected',
     );
@@ -221,52 +289,28 @@ class MockK743Transport implements K743Transport {
 
     switch (cmd) {
       case K743Constants.cmdLed:
-        final offset = pktIdx * 512;
-        for (var i = 0; i < payload.length && offset + i < _ledConfig.length; i++) {
-          _ledConfig[offset + i] = payload[i];
-        }
+        _copySlice(_ledConfig, pktIdx * 512, payload);
         break;
       case K743Constants.cmdLedRgbTab:
-        final offset = pktIdx * 512;
-        for (var i = 0; i < payload.length && offset + i < _rgbTab.length; i++) {
-          _rgbTab[offset + i] = payload[i];
-        }
+        _copySlice(_rgbTab, pktIdx * 512, payload);
         break;
       case K743Constants.cmdGameRgb:
-        final offset = pktIdx * 512;
-        for (var i = 0; i < payload.length && offset + i < _gameRgb.length; i++) {
-          _gameRgb[offset + i] = payload[i];
-        }
+        _copySlice(_gameRgb, pktIdx * 512, payload);
         break;
       case K743Constants.cmdMatrix:
         if (subCmd < _matrixLayers.length) {
-          final offset = pktIdx * 512;
-          final target = _matrixLayers[subCmd];
-          for (var i = 0; i < payload.length && offset + i < target.length; i++) {
-            target[offset + i] = payload[i];
-          }
+          _copySlice(_matrixLayers[subCmd], pktIdx * 512, payload);
         }
         break;
       case K743Constants.cmdScreenParam:
-        lastClockPayload = Uint8List.fromList(payload);
-        if (payload.length >= 11) {
-          final yr = payload[3] | (payload[4] << 8);
-          lastSyncedClock = DateTime(
-            yr,
-            payload[5],
-            payload[6],
-            payload[7],
-            payload[8],
-            payload[9],
-          );
-        }
+        _handleClockPayload(payload);
         break;
       case K743Constants.cmdGifParam:
         final flag = payload.isNotEmpty ? payload[0] : 0;
         if ((flag & 0x40) != 0) {
           gifStartCount++;
           sentFrames.clear();
-          _emitAck(0x00);
+          _emitWiredAck(0x00);
         } else if ((flag & 0x80) != 0) {
           gifCancelCount++;
         } else {
@@ -277,12 +321,8 @@ class MockK743Transport implements K743Transport {
         while (sentFrames.length <= frameIdx) {
           sentFrames.add(Uint8List(K743Constants.screenFrameBytes));
         }
-        final offset = pktOrTotal * 512;
-        final frame = sentFrames[frameIdx];
-        for (var i = 0; i < payload.length && offset + i < frame.length; i++) {
-          frame[offset + i] = payload[i];
-        }
-        _emitAck(pktOrTotal);
+        _copySlice(sentFrames[frameIdx], pktOrTotal * 512, payload);
+        _emitWiredAck(pktOrTotal);
         break;
       case K743Constants.cmdReset:
         _initDefaults();
@@ -290,7 +330,127 @@ class MockK743Transport implements K743Transport {
     }
   }
 
-  void _emitAck(int chunkIdx) {
+  @override
+  Future<void> sendOutputReport(int reportId, Uint8List fullReport) async {
+    if (!_connected) throw StateError('Simulator not connected');
+    if (ioDelay > Duration.zero) await Future<void>.delayed(ioDelay);
+    if (reportId != K743Constants.wirelessReportId ||
+        fullReport.length != K743Constants.wirelessReportLength) {
+      throw ArgumentError('Expected 20-byte Report 0x13 output packet');
+    }
+
+    final cmd = fullReport[1];
+    final totalPkts = fullReport[2];
+    final pktIdx = fullReport[3];
+    final subCmd = (fullReport[4] >> 4) & 0x0F;
+    final len = (fullReport[4] & 0x0F).clamp(0, K743Constants.wirelessChunkMax);
+    final payload = fullReport.sublist(5, 5 + len);
+
+    _record(
+      HidPacketDirection.tx,
+      HidPacketKind.output,
+      reportId,
+      fullReport,
+      '2.4G CMD 0x${cmd.toRadixString(16).toUpperCase()} sub=$subCmd pkt=$pktIdx/$totalPkts len=$len',
+    );
+
+    if (!K743WirelessPacket.verifyChecksum(fullReport)) {
+      _emitWirelessNack(cmd, pktIdx);
+      return;
+    }
+
+    switch (cmd) {
+      case K743Constants.cmd3632Password:
+        _emitWirelessReadResponses(
+          cmd,
+          subCmd,
+          Uint8List.fromList(K743Constants.expectedPassword),
+        );
+        return;
+      case K743Constants.cmd3632Online:
+        _emitWirelessReadResponses(
+          cmd,
+          subCmd,
+          Uint8List.fromList([wirelessOnline ? 1 : 0]),
+        );
+        return;
+      case 0x41: // GetMatrix
+        if (subCmd < _matrixLayers.length) {
+          _emitWirelessReadResponses(cmd, subCmd, _matrixLayers[subCmd]);
+        }
+        return;
+      case 0x42: // GetGame
+        _emitWirelessReadResponses(cmd, subCmd, _gameRgb);
+        return;
+      case 0x44: // GetLED
+        _emitWirelessReadResponses(cmd, subCmd, _ledConfig);
+        return;
+      case 0x49: // GetLedRgbTab
+        _emitWirelessReadResponses(cmd, subCmd, _rgbTab);
+        return;
+      case K743Constants.cmd3632Matrix:
+        if (subCmd < _matrixLayers.length) {
+          _copySlice(
+            _matrixLayers[subCmd],
+            pktIdx * K743Constants.wirelessChunkMax,
+            payload,
+          );
+        }
+        break;
+      case K743Constants.cmd3632GameRgb:
+        _copySlice(
+          _gameRgb,
+          pktIdx * K743Constants.wirelessChunkMax,
+          payload,
+        );
+        break;
+      case K743Constants.cmd3632Led:
+        _copySlice(
+          _ledConfig,
+          pktIdx * K743Constants.wirelessChunkMax,
+          payload,
+        );
+        break;
+      case K743Constants.cmd3632LedRgbTab:
+        _copySlice(
+          _rgbTab,
+          pktIdx * K743Constants.wirelessChunkMax,
+          payload,
+        );
+        break;
+      case K743Constants.cmd3632ScreenParam:
+        _handleClockPayload(payload);
+        break;
+      case K743Constants.cmd3632Reset:
+        _initDefaults();
+        return; // Reset does not wait for ACK in CDev3632
+    }
+
+    _emitWirelessAck(cmd, pktIdx, subCmd);
+  }
+
+  void _copySlice(Uint8List dst, int offset, Uint8List payload) {
+    for (var i = 0; i < payload.length && offset + i < dst.length; i++) {
+      dst[offset + i] = payload[i];
+    }
+  }
+
+  void _handleClockPayload(Uint8List payload) {
+    lastClockPayload = Uint8List.fromList(payload);
+    if (payload.length >= 11) {
+      final yr = payload[3] | (payload[4] << 8);
+      lastSyncedClock = DateTime(
+        yr,
+        payload[5],
+        payload[6],
+        payload[7],
+        payload[8],
+        payload[9],
+      );
+    }
+  }
+
+  void _emitWiredAck(int chunkIdx) {
     final ack = Uint8List.fromList([
       K743Constants.reportId,
       K743Constants.inputAckCmd,
@@ -301,16 +461,62 @@ class MockK743Transport implements K743Transport {
       0x00,
       0x00,
     ]);
+    _pushInput(ack, 'ACK chunk=${chunkIdx & 0xFF}');
+  }
+
+  void _emitWirelessAck(int cmd, int pktIdx, int subCmd) {
+    final ack = K743WirelessPacket.build(
+      cmd: cmd,
+      totalPackets: 1,
+      packetIndex: pktIdx,
+      subCmd: subCmd,
+    );
+    _pushInput(ack, '2.4G ACK cmd=0x${cmd.toRadixString(16).toUpperCase()} pkt=$pktIdx');
+  }
+
+  void _emitWirelessNack(int cmd, int pktIdx) {
+    final nack = K743WirelessPacket.build(
+      cmd: cmd,
+      totalPackets: 0x81,
+      packetIndex: pktIdx,
+      subCmd: 0,
+    );
+    _pushInput(nack, '2.4G NACK cmd=0x${cmd.toRadixString(16).toUpperCase()}');
+  }
+
+  void _emitWirelessReadResponses(int cmd, int subCmd, Uint8List data) {
+    final total = data.isEmpty
+        ? 1
+        : (data.length + K743Constants.wirelessChunkMax - 1) ~/
+            K743Constants.wirelessChunkMax;
+    for (var i = 0; i < total; i++) {
+      final start = i * K743Constants.wirelessChunkMax;
+      final end = (start + K743Constants.wirelessChunkMax).clamp(0, data.length);
+      final pkt = K743WirelessPacket.build(
+        cmd: cmd,
+        totalPackets: total,
+        packetIndex: i,
+        subCmd: subCmd,
+        payload: data.sublist(start, end),
+      );
+      _pushInput(
+        pkt,
+        '2.4G DATA cmd=0x${cmd.toRadixString(16).toUpperCase()} pkt=$i/$total',
+      );
+    }
+  }
+
+  void _pushInput(Uint8List bytes, String summary) {
     scheduleMicrotask(() {
       if (!_inputController.isClosed) {
         _record(
           HidPacketDirection.rx,
           HidPacketKind.input,
-          K743Constants.reportId,
-          ack,
-          'ACK chunk=${chunkIdx & 0xFF}',
+          bytes[0],
+          bytes,
+          summary,
         );
-        _inputController.add(ack);
+        _inputController.add(bytes);
       }
     });
   }

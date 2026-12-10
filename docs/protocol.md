@@ -43,3 +43,35 @@ Payloads are split into chunks of at most `512` (`0x200`) bytes. Each 520-byte p
 | — | `0x0D` | `0x00` | `5` | `SetGIFParam`: start (`0x40 \| idx`), commit (`0x00`), or cancel (`0x80`) |
 | — | `0x0C` | `0x00` | `<=512` | `AccessData_Page`: stream RGB565 BE screen chunks with per-chunk Input Report ACK |
 | — | `0x11` | `0x00` | `1` | Factory reset (`[0x00]`) |
+
+---
+
+## 2.4GHz Wireless Dongle Protocol (`CDev3632` / `PID 0x0150`)
+
+When connected over the 2.4GHz wireless receiver (`VID 0x258A`, `PID 0x0150`), the keyboard uses **20-byte (`0x14`) Output/Input Reports** on Report ID `0x13`.
+
+### 20-Byte Packet Format
+
+| Byte | Field | Description |
+| :--- | :--- | :--- |
+| `0` | `reportId` | Always `0x13` |
+| `1` | `cmd` | Command ID (`0x01..0x0B`; reads use `cmd \| 0x40` except `0x05` / `0x07`) |
+| `2` | `totalPackets` | `ceil(totalLen / 14)` for writes; `0x01` for read requests (bit 7 indicates NACK/offline on input) |
+| `3` | `packetIndex` | `0 .. totalPackets - 1` (`0x00` for read requests) |
+| `4` | `subAndLen` | `((subCmd & 0x0F) << 4) \| (chunkLen & 0x0F)` |
+| `5..18` | `payload` | Up to `14` (`0x0E`) bytes per packet, zero-padded |
+| `19` | `checksum` | 8-bit additive sum: `(byte[0] + byte[1] + ... + byte[18]) & 0xFF` |
+
+### 2.4GHz Command Reference
+
+| Read | Write | SubCmd | Length | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `0x05` | — | `0` | `6` | Read 6-byte device password (`06 00 00 00 00 34`) |
+| `0x07` | — | `0` | `1` | Check wireless online status (`byte[0] != 0` = awake/online) |
+| `0x41` | `0x01` | `0..3` | `512` | Read/write keymap layers (`00 00 5A A5` footer) |
+| `0x42` | `0x02` | `0` | `378` | Read/write per-key custom RGB (planar `3 x 126` R/G/B) |
+| `0x44` | `0x04` | `0` | `128` | Read/write LED mode, brightness, speed, debounce, tap, sleep (`5A A5` footer) |
+| — | `0x06` | `0` | `0` | Factory reset (single packet, no ACK wait) |
+| `0x49` | `0x09` | `0` | `512` | Read/write 20x7 RGB color palette (`420` bytes + `5A A5` footer) |
+| — | `0x0B` | `0` | `14` | Sync clock/date & system telemetry |
+| *N/A* | *N/A* | — | — | TFT Screen / GIF upload (`0x0D`/`0x0C`) is wired USB-C only (`PID 0x019D`) |

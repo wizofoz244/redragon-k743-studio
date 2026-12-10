@@ -15,12 +15,17 @@ class K743Constants {
   static const int hidUsagePrimary = 0x0002;
   static const int hidUsageSecondary = 0x0001;
 
-  // HID Report dimensions
+  // HID Report dimensions (Wired CDevG5KB: Report 0x09)
   static const int reportId = 0x09;
   static const int featureReportLength = 520; // 0x208 including Report ID
   static const int featureHeaderLength = 8;
   static const int featurePayloadMax = 512; // 0x200
   static const int inputReportLength = 8;
+
+  // HID Report dimensions (2.4GHz Wireless CDev3632: Report 0x13)
+  static const int wirelessReportId = 0x13;
+  static const int wirelessReportLength = 20; // 0x14 including Report ID
+  static const int wirelessChunkMax = 14; // 0x0E payload bytes per packet
 
   // Expected 6-byte hardware password (Psd=6,0,0,0,0,52)
   static const List<int> expectedPassword = [6, 0, 0, 0, 0, 52];
@@ -37,7 +42,7 @@ class K743Constants {
   static const int screenChunksPerFrame =
       (screenFrameBytes + featurePayloadMax - 1) ~/ featurePayloadMax; // 127
 
-  // Command IDs (Write; Read uses cmd | 0x80)
+  // Wired Command IDs (Write; Read uses cmd | 0x80)
   static const int cmdPassword = 0x02;
   static const int cmdMatrix = 0x03;
   static const int cmdLed = 0x04;
@@ -49,6 +54,17 @@ class K743Constants {
   static const int cmdScreenPage = 0x0C;
   static const int cmdGifParam = 0x0D;
   static const int cmdReset = 0x11;
+
+  // 2.4GHz Wireless CDev3632 Command IDs (Write; Read uses cmd | 0x40, except 0x05/0x07)
+  static const int cmd3632Matrix = 0x01;
+  static const int cmd3632GameRgb = 0x02;
+  static const int cmd3632Macro = 0x03;
+  static const int cmd3632Led = 0x04;
+  static const int cmd3632Password = 0x05;
+  static const int cmd3632Reset = 0x06;
+  static const int cmd3632Online = 0x07;
+  static const int cmd3632LedRgbTab = 0x09;
+  static const int cmd3632ScreenParam = 0x0B;
 
   // Input Report ACK identifiers
   static const int inputAckCmd = 0x0A;

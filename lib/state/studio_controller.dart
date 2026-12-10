@@ -76,6 +76,8 @@ class StudioController extends ChangeNotifier {
 
   bool get isConnected => _transport?.isConnected ?? false;
   bool get isSimulator => _transport?.isSimulator ?? false;
+  bool get isWireless24g => _transport?.isWireless24g ?? false;
+  bool get supportsTftUpload => !isWireless24g;
   bool get webHidSupported => isWebHidSupported;
   String get deviceName => _transport?.deviceName ?? 'No Keyboard Connected';
   bool get busy => _busy;
@@ -156,9 +158,9 @@ class StudioController extends ChangeNotifier {
     );
   }
 
-  Future<void> connectSimulator() async {
+  Future<void> connectSimulator({bool wireless24g = false}) async {
     await _connectTransport(
-      MockK743Transport(),
+      MockK743Transport(simulateWireless24g: wireless24g),
       ioDelay: Duration.zero,
     );
   }
@@ -177,10 +179,18 @@ class StudioController extends ChangeNotifier {
       _attachLogs();
       await nextTransport.connect();
       _protocol = K743Protocol(nextTransport, ioDelay: ioDelay);
+      if (nextTransport.isWireless24g) {
+        final online = await _protocol!.checkWirelessOnline();
+        if (!online) {
+          throw StateError(
+            '2.4GHz dongle connected, but keyboard appears asleep or offline. Wake the keyboard by pressing a key and retry.',
+          );
+        }
+      }
       _passwordVerified = await _protocol!.verifyPassword();
       await readAllFromDevice();
       _statusMessage =
-          'Connected to ${nextTransport.deviceName} (Psd ${_passwordVerified == true ? "OK" : "Mismatch"})';
+          'Connected (${nextTransport.isWireless24g ? "2.4GHz" : "Wired"}) to ${nextTransport.deviceName} (Psd ${_passwordVerified == true ? "OK" : "Mismatch"})';
     } catch (e) {
       _errorMessage = '$e';
       await disconnect(silent: true);

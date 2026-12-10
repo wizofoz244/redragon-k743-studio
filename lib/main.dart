@@ -260,10 +260,18 @@ class _ConnectionChip extends StatelessWidget {
     final sim = controller.isSimulator;
     final color = !connected
         ? Colors.white54
-        : (sim ? Colors.amber : const Color(0xFF00E676));
+        : (sim
+            ? Colors.amber
+            : (controller.isWireless24g
+                ? const Color(0xFF26C6DA)
+                : const Color(0xFF00E676)));
     final text = !connected
         ? 'Disconnected'
-        : (sim ? 'Simulator' : controller.deviceName);
+        : (sim
+            ? 'Simulator'
+            : (controller.isWireless24g
+                ? '2.4G Wireless'
+                : 'USB-C Wired'));
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

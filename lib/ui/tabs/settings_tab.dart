@@ -126,7 +126,12 @@ class SettingsTab extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                     _kv('Model', K743Constants.modelName),
-                    _kv('Firmware Engine', 'CDevG5KB (Fw=${K743Constants.firmwareId})'),
+                    _kv(
+                      'Firmware Engine',
+                      controller.isWireless24g
+                          ? 'CDev3632 (2.4GHz · Report 0x13)'
+                          : 'CDevG5KB (Fw=${K743Constants.firmwareId} · Report 0x09)',
+                    ),
                     _kv(
                       'USB VID / PID',
                       '0x258A / 0x019D (Wired) · 0x0150 (2.4G)',
