@@ -11,7 +11,7 @@
 | HID Usage | `0x0002` (fallback `0x0001`) |
 | Feature Report ID / Length | `0x09` / `520` bytes (`0x208`) |
 | Input Report ID / Length | `0x09` / `8` bytes |
-| Device Password (`Psd`) | `06 00 00 00 00 34` |
+| Device Password (`Psd`) | `06 00 00 00 00 52` |
 | TFT Screen Resolution | `240 x 135`, Big-Endian RGB565 (`64,800` bytes/frame, max `80` frames) |
 
 ## Feature Report Framing (`AccessData`)
@@ -34,7 +34,7 @@ Payloads are split into chunks of at most `512` (`0x200`) bytes. Each 520-byte p
 
 | Read | Write | SubCmd | Length | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| `0x82` | — | `0x01` | `6` | Read 6-byte device password (`06 00 00 00 00 34`) |
+| `0x82` | — | `0x01` | `6` | Read 6-byte device password (`06 00 00 00 00 52`) |
 | — | `0x0B` | `0x00` | `14` | Sync clock/date & system telemetry (`cpu, vol, flag, yrLo, yrHi, mo, day, hr, min, sec, dow, 0, 0, 0`) |
 | `0x84` | `0x04` | `0x00` | `128` | Read/write LED mode, brightness, speed, debounce, tap, sleep (`5A A5` at `0x7E..0x7F`) |
 | `0x8A` | `0x0A` | `0x00` | `512` | Read/write 20x7 RGB color palette (`420` bytes + zero pad + `5A A5` at `0x1FE..0x1FF`) |
@@ -60,13 +60,13 @@ When connected over the 2.4GHz wireless receiver (`VID 0x258A`, `PID 0x0150`), t
 | `3` | `packetIndex` | `0 .. totalPackets - 1` (`0x00` for read requests) |
 | `4` | `subAndLen` | `((subCmd & 0x0F) << 4) \| (chunkLen & 0x0F)` |
 | `5..18` | `payload` | Up to `14` (`0x0E`) bytes per packet, zero-padded |
-| `19` | `checksum` | 8-bit additive sum: `(byte[0] + byte[1] + ... + byte[18]) & 0xFF` |
+| `19` | `checksum` | TX 8-bit additive sum: `(byte[0] + ... + byte[18]) & 0xFF` (RX replies such as `0x05` may leave byte 19 as `0x00`; NACK/CRC errors set bit 7 of `resp[2]`) |
 
 ### 2.4GHz Command Reference
 
 | Read | Write | SubCmd | Length | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| `0x05` | — | `0` | `6` | Read 6-byte device password (`06 00 00 00 00 34`) |
+| `0x05` | — | `0` | `6` | Read 6-byte device password (`06 00 00 00 00 52`) |
 | `0x07` | — | `0` | `1` | Check wireless online status (`byte[0] != 0` = awake/online) |
 | `0x41` | `0x01` | `0..3` | `512` | Read/write keymap layers (`00 00 5A A5` footer) |
 | `0x42` | `0x02` | `0` | `378` | Read/write per-key custom RGB (planar `3 x 126` R/G/B) |

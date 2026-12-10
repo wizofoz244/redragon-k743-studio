@@ -338,8 +338,17 @@ class K743Protocol {
             r[1] != (readCmd & 0xFF)) {
           return;
         }
-        if ((r[2] & 0x80) != 0) return;
-        if (!K743WirelessPacket.verifyChecksum(r)) return;
+        if ((r[2] & 0x80) != 0) {
+          timer?.cancel();
+          if (!completer.isCompleted) {
+            completer.completeError(
+              StateError(
+                '2.4G device reported NACK/CRC error (cmd=0x${readCmd.toRadixString(16).toUpperCase()})',
+              ),
+            );
+          }
+          return;
+        }
 
         final totalPkts = r[2] & 0x7F;
         final pktIdx = r[3];

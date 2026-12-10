@@ -20,9 +20,10 @@ void main() {
       mock.dispose();
     });
 
-    test('verifyPassword matches expected 6-byte Psd [6,0,0,0,0,52]', () async {
+    test('verifyPassword matches expected 6-byte Psd [0x06,0,0,0,0,0x52]',
+        () async {
       final psd = await proto.getPassword();
-      expect(psd, [6, 0, 0, 0, 0, 52]);
+      expect(psd, [0x06, 0x00, 0x00, 0x00, 0x00, 0x52]);
       expect(await proto.verifyPassword(), isTrue);
     });
 

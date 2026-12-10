@@ -27,8 +27,8 @@ class K743Constants {
   static const int wirelessReportLength = 20; // 0x14 including Report ID
   static const int wirelessChunkMax = 14; // 0x0E payload bytes per packet
 
-  // Expected 6-byte hardware password (Psd=6,0,0,0,0,52)
-  static const List<int> expectedPassword = [6, 0, 0, 0, 0, 52];
+  // Expected 6-byte hardware password (Psd=6,0,0,0,0,52 hex in KB.ini)
+  static const List<int> expectedPassword = [0x06, 0x00, 0x00, 0x00, 0x00, 0x52];
 
   // Magic footer bytes
   static const int magicByte0 = 0x5A;

@@ -365,6 +365,7 @@ class MockK743Transport implements K743Transport {
           cmd,
           subCmd,
           Uint8List.fromList(K743Constants.expectedPassword),
+          zeroChecksum: true,
         );
         return;
       case K743Constants.cmd3632Online:
@@ -484,7 +485,12 @@ class MockK743Transport implements K743Transport {
     _pushInput(nack, '2.4G NACK cmd=0x${cmd.toRadixString(16).toUpperCase()}');
   }
 
-  void _emitWirelessReadResponses(int cmd, int subCmd, Uint8List data) {
+  void _emitWirelessReadResponses(
+    int cmd,
+    int subCmd,
+    Uint8List data, {
+    bool zeroChecksum = false,
+  }) {
     final total = data.isEmpty
         ? 1
         : (data.length + K743Constants.wirelessChunkMax - 1) ~/
@@ -499,6 +505,9 @@ class MockK743Transport implements K743Transport {
         subCmd: subCmd,
         payload: data.sublist(start, end),
       );
+      if (zeroChecksum) {
+        pkt[19] = 0x00;
+      }
       _pushInput(
         pkt,
         '2.4G DATA cmd=0x${cmd.toRadixString(16).toUpperCase()} pkt=$i/$total',

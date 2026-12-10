@@ -141,7 +141,7 @@ class SettingsTab extends StatelessWidget {
                       controller.passwordVerified == null
                           ? 'Not Checked'
                           : (controller.passwordVerified!
-                              ? 'Verified (06 00 00 00 00 34)'
+                              ? 'Verified (06 00 00 00 00 52)'
                               : 'Mismatch'),
                     ),
                     const Divider(height: 26),
