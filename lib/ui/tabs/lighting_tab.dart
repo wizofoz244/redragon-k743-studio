@@ -33,6 +33,7 @@ class _LightingTabState extends State<LightingTab> {
   double _triggerNx = 0.5;
   double _triggerNy = 0.5;
   double? _lastTriggerSeconds;
+  bool _customPreviewPlaying = true;
 
   StudioController get controller => widget.controller;
 
@@ -43,8 +44,8 @@ class _LightingTabState extends State<LightingTab> {
     _previewTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
       if (!mounted) return;
       final led = controller.ledState;
-      // Skip unnecessary repaints on static modes when no reactive trigger is active
-      if (led.hwMode == 0) return;
+      // Skip unnecessary repaints on static OFF mode unless custom preview is playing
+      if (led.hwMode == 0 && !_customPreviewPlaying) return;
       setState(() {
         _timeSeconds = _clock.elapsedMilliseconds / 1000.0;
       });
@@ -365,6 +366,19 @@ class _LightingTabState extends State<LightingTab> {
                   ),
                 ),
                 const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: () => setState(
+                    () => _customPreviewPlaying = !_customPreviewPlaying,
+                  ),
+                  icon: Icon(
+                    _customPreviewPlaying ? Icons.pause : Icons.play_arrow,
+                    size: 18,
+                  ),
+                  label: Text(
+                    _customPreviewPlaying ? 'Pause Preview' : 'Play Preview',
+                  ),
+                ),
+                const SizedBox(width: 8),
                 FilledButton.icon(
                   onPressed: !controller.isConnected
                       ? null
@@ -433,9 +447,54 @@ class _LightingTabState extends State<LightingTab> {
                 ],
               ),
             ),
+            const SizedBox(height: 12),
+            _buildCustomPatternPreview(fps),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildCustomPatternPreview(double fps) {
+    final t = _customPreviewPlaying ? _timeSeconds : 0.0;
+    final raw = controller.customPatternId ==
+            LedEffectSimulator.customKeyframesId
+        ? LedEffectSimulator.sampleKeyframeSequence(
+            keyframes: controller.customKeyframes,
+            timeSeconds: t,
+            stepRateHz: controller.interpolateKeyframes ? 0.5 : fps,
+            interpolate: controller.interpolateKeyframes,
+          )
+        : LedEffectSimulator.sampleCustomPattern(
+            patternId: controller.customPatternId,
+            timeSeconds: t,
+          );
+    final calibrated = {
+      for (final e in raw.entries)
+        e.key: K743Protocol.calibrateRgb24(
+          e.value,
+          rGain: controller.rGain,
+          gGain: controller.gGain,
+          bGain: controller.bGain,
+        ),
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Custom Animation Preview (${_customPreviewPlaying ? "Playing" : "Paused"})',
+          style: const TextStyle(fontSize: 12, color: Colors.white70),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          height: 220,
+          child: KeyboardCanvas(
+            keyColors: calibrated,
+            onKeyTap: (_) {},
+          ),
+        ),
+      ],
     );
   }
 
