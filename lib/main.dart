@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'protocol/k743_constants.dart';
 import 'state/studio_controller.dart';
 import 'ui/tabs/keymap_tab.dart';
 import 'ui/tabs/lighting_tab.dart';
@@ -125,8 +126,31 @@ class _StudioShellState extends State<StudioShell> {
                   'Studio',
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
                 ),
-                const SizedBox(width: 14),
-                _ConnectionChip(controller: c),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(5),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.16),
+                    ),
+                  ),
+                  child: const Text(
+                    K743Constants.appVersionLabel,
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      color: Colors.white70,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Flexible(child: _ConnectionChip(controller: c)),
               ],
             ),
             actions: [

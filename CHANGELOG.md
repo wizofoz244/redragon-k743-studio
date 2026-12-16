@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 - Full **2.4GHz Wireless Dongle (`PID 0x0150` / `CDev3632`)** protocol support using 20-byte Report `0x13` Output/Input packets with 8-bit additive checksums and automatic wired vs 2.4GHz protocol routing.
 - 2.4GHz wireless online check (`0x07`), password check (`0x05`), clock sync (`0x0B`), LED/settings (`0x44`/`0x04`), RGB table (`0x49`/`0x09`), per-key RGB (`0x42`/`0x02`), 4-layer keymap (`0x41`/`0x01`), and factory reset (`0x06`).
 - `MockK743Transport` 2.4GHz wireless simulation mode and full `CDev3632` unit test coverage.
+- Color slot swatches (`1`–`7` and `Rainbow`), app version/build badge (`v0.2.0+2`), and live software-simulated keyboard mode preview (`LedEffectSimulator`) in the Lighting tab.
 - Updated `Run-K743-Studio.bat` to prefer Python/Node HTTP servers before PowerShell on locked-down Windows systems.
 
 ## [0.1.0] - 2026-12-08

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redragon_k743_studio/main.dart';
+import 'package:redragon_k743_studio/protocol/k743_constants.dart';
 import 'package:redragon_k743_studio/state/studio_controller.dart';
 
 void main() {
@@ -17,6 +18,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('Disconnected'), findsOneWidget);
+    expect(find.text(K743Constants.appVersionLabel), findsOneWidget);
 
     // Enable Simulator Mode
     await tester.tap(find.text('Simulator Mode'));
@@ -34,6 +36,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Per-Key Custom RGB Painter (Mode 18)'), findsOneWidget);
 
+    // Verify all 7 color slot swatches render with assigned palette colors
+    for (var i = 0; i < 7; i++) {
+      final swatchFinder = find.byKey(ValueKey('color_slot_swatch_$i'));
+      expect(swatchFinder, findsOneWidget);
+      final container = tester.widget<Container>(swatchFinder);
+      final decoration = container.decoration! as BoxDecoration;
+      expect(
+        decoration.color,
+        Color(0xFF000000 | controller.paletteColors[i]),
+      );
+    }
+    expect(find.byKey(const ValueKey('color_slot_chip_rainbow')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mode_preview_keyboard')), findsOneWidget);
+
     await tester.tap(find.text('Keymap'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Key Inspector'), findsOneWidget);
@@ -41,6 +57,10 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     expect(find.text('Power & Switch Timing'), findsOneWidget);
+    expect(
+      find.text('${K743Constants.appVersion} (build ${K743Constants.buildNumber})'),
+      findsOneWidget,
+    );
 
     await tester.tap(find.text('Packets'));
     await tester.pumpAndSettle();

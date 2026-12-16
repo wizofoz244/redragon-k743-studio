@@ -1,13 +1,20 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import '../../protocol/k743_layout.dart';
 import '../../protocol/k743_protocol.dart';
+import '../../protocol/led_effect_simulator.dart';
 import '../../state/studio_controller.dart';
 import '../widgets/keyboard_canvas.dart';
 
-class LightingTab extends StatelessWidget {
+class LightingTab extends StatefulWidget {
   const LightingTab({super.key, required this.controller});
   final StudioController controller;
 
+  @override
+  State<LightingTab> createState() => _LightingTabState();
+}
+
+class _LightingTabState extends State<LightingTab> {
   static const List<int> _paletteSwatches = [
     0xE53935,
     0xFF6D00,
@@ -19,6 +26,48 @@ class LightingTab extends StatelessWidget {
     0xFFFFFF,
     0x000000,
   ];
+
+  final Stopwatch _clock = Stopwatch();
+  Timer? _previewTimer;
+  double _timeSeconds = 0.0;
+  double _triggerNx = 0.5;
+  double _triggerNy = 0.5;
+  double? _lastTriggerSeconds;
+
+  StudioController get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _clock.start();
+    _previewTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
+      if (!mounted) return;
+      final led = controller.ledState;
+      // Skip unnecessary repaints on static modes when no reactive trigger is active
+      if (led.hwMode == 0 || led.hwMode == 21) return;
+      setState(() {
+        _timeSeconds = _clock.elapsedMilliseconds / 1000.0;
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _previewTimer?.cancel();
+    _clock.stop();
+    super.dispose();
+  }
+
+  void _onPreviewKeyTap(K743KeyDef key) {
+    final cx = ((key.x1 + key.x2) / 2) / K743Layout.canvasWidth;
+    final cy = ((key.y1 + key.y2) / 2) / K743Layout.canvasHeight;
+    setState(() {
+      _timeSeconds = _clock.elapsedMilliseconds / 1000.0;
+      _triggerNx = cx;
+      _triggerNy = cy;
+      _lastTriggerSeconds = _timeSeconds;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -128,17 +177,51 @@ class LightingTab extends StatelessWidget {
                             const SizedBox(height: 6),
                             Wrap(
                               spacing: 6,
+                              runSpacing: 6,
                               children: [
                                 for (var i = 0; i < 7; i++)
-                                  ChoiceChip(
-                                    label: Text('${i + 1}'),
+                                  _buildColorSlotChip(
+                                    index: i,
                                     selected: led.colorSlot == i,
-                                    onSelected: (_) =>
-                                        controller.updateLedDraft(colorSlot: i),
+                                    rgb24: K743Protocol.calibrateRgb24(
+                                      controller.paletteColors[i],
+                                      rGain: controller.rGain,
+                                      gGain: controller.gGain,
+                                      bGain: controller.bGain,
+                                    ),
                                   ),
                                 if (activeMode.hasRandom)
                                   ChoiceChip(
-                                    label: const Text('Rainbow'),
+                                    key: const ValueKey('color_slot_chip_rainbow'),
+                                    label: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 12,
+                                          height: 12,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: Colors.white54,
+                                              width: 1,
+                                            ),
+                                            gradient: const SweepGradient(
+                                              colors: [
+                                                Color(0xFFFF0000),
+                                                Color(0xFFFFFF00),
+                                                Color(0xFF00FF00),
+                                                Color(0xFF00FFFF),
+                                                Color(0xFF0080FF),
+                                                Color(0xFFFF00FF),
+                                                Color(0xFFFF0000),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        const Text('Rainbow'),
+                                      ],
+                                    ),
                                     selected: led.colorSlot == 7,
                                     onSelected: (_) =>
                                         controller.updateLedDraft(colorSlot: 7),
@@ -149,6 +232,8 @@ class LightingTab extends StatelessWidget {
                         ),
                     ],
                   ),
+                  const SizedBox(height: 16),
+                  _buildModePreview(activeMode, led),
                 ],
               ),
             ),
@@ -247,6 +332,82 @@ class LightingTab extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildModePreview(K743LedMode activeMode, K743LedState led) {
+    final previewColors = LedEffectSimulator.sampleFrame(
+      hwMode: led.hwMode,
+      timeSeconds: _timeSeconds,
+      brightnessLevel: led.brightnessLevel,
+      speedLevel: led.speedLevel,
+      colorSlot: led.colorSlot,
+      paletteColors: controller.paletteColors,
+      rGain: controller.rGain,
+      gGain: controller.gGain,
+      bGain: controller.bGain,
+      perKeyColors: controller.perKeyColors,
+      triggerNx: _triggerNx,
+      triggerNy: _triggerNy,
+      lastTriggerSeconds: _lastTriggerSeconds,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.visibility, size: 16, color: Color(0xFF4DD0E1)),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                'Simulated Mode Preview: ${activeMode.name} (software approximation · tap keys for reactive modes)',
+                style: const TextStyle(fontSize: 12.5, color: Colors.white70),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          height: 220,
+          child: KeyboardCanvas(
+            key: const ValueKey('mode_preview_keyboard'),
+            keyColors: previewColors,
+            onKeyTap: _onPreviewKeyTap,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildColorSlotChip({
+    required int index,
+    required bool selected,
+    required int rgb24,
+  }) {
+    final slotColor = Color(0xFF000000 | rgb24);
+    return ChoiceChip(
+      key: ValueKey('color_slot_chip_$index'),
+      label: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            key: ValueKey('color_slot_swatch_$index'),
+            width: 12,
+            height: 12,
+            decoration: BoxDecoration(
+              color: slotColor,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white54, width: 1),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text('${index + 1}'),
+        ],
+      ),
+      selected: selected,
+      onSelected: (_) => controller.updateLedDraft(colorSlot: index),
     );
   }
 

@@ -125,6 +125,10 @@ class SettingsTab extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 12),
+                    _kv(
+                      'App Version',
+                      '${K743Constants.appVersion} (build ${K743Constants.buildNumber})',
+                    ),
                     _kv('Model', K743Constants.modelName),
                     _kv(
                       'Firmware Engine',
