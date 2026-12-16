@@ -11,7 +11,7 @@ fi
 
 if [[ "$REBUILD" -eq 1 || ! -d "$ROOT_DIR/build/web" ]]; then
   echo "Building Flutter web bundle..."
-  flutter build web
+  flutter build web --pwa-strategy=none
 fi
 
 DIST_DIR="$ROOT_DIR/dist"
@@ -25,6 +25,7 @@ mkdir -p "$STAGE_DIR" "$DIST_DIR"
 
 cp "$ROOT_DIR/scripts/windows/Run-K743-Studio.bat" "$STAGE_DIR/Run-K743-Studio.bat"
 cp "$ROOT_DIR/scripts/windows/server.ps1" "$STAGE_DIR/server.ps1"
+cp "$ROOT_DIR/scripts/windows/server.py" "$STAGE_DIR/server.py"
 cp "$ROOT_DIR/scripts/windows/README-WINDOWS.txt" "$STAGE_DIR/README-WINDOWS.txt"
 cp -R "$ROOT_DIR/build/web" "$STAGE_DIR/web"
 

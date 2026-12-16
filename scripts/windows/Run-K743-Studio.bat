@@ -6,7 +6,7 @@ py -3 --version >nul 2>nul
 if %errorlevel%==0 (
     echo Starting Redragon K743 Studio via Python on http://localhost:8743/ ...
     start "" "http://localhost:8743/"
-    py -3 -m http.server 8743 --bind 127.0.0.1 --directory "%~dp0web"
+    py -3 "%~dp0server.py" --port 8743 --dir "%~dp0web"
     goto :done
 )
 
@@ -14,7 +14,7 @@ python --version >nul 2>nul
 if %errorlevel%==0 (
     echo Starting Redragon K743 Studio via Python on http://localhost:8743/ ...
     start "" "http://localhost:8743/"
-    python -m http.server 8743 --bind 127.0.0.1 --directory "%~dp0web"
+    python "%~dp0server.py" --port 8743 --dir "%~dp0web"
     goto :done
 )
 

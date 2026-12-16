@@ -18,6 +18,8 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
   <meta name="description" content="Redragon K743SP-PRO-RGB WebHID Customization Studio">
 
   <!--
@@ -53,6 +55,27 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
+  <script>
+    (async function () {
+      if (!('serviceWorker' in navigator)) return;
+      var hadController = !!navigator.serviceWorker.controller;
+      var regs = await navigator.serviceWorker.getRegistrations();
+      var unregistered = false;
+      for (var i = 0; i < regs.length; i++) {
+        if (await regs[i].unregister()) unregistered = true;
+      }
+      if ('caches' in window) {
+        var keys = await caches.keys();
+        for (var j = 0; j < keys.length; j++) {
+          await caches.delete(keys[j]);
+        }
+      }
+      if ((hadController || unregistered) && !sessionStorage.getItem('k743_sw_cleared')) {
+        sessionStorage.setItem('k743_sw_cleared', '1');
+        location.reload();
+      }
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
