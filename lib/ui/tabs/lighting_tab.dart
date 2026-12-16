@@ -411,6 +411,11 @@ class _LightingTabState extends State<LightingTab> {
               selectedPattern.description,
               style: const TextStyle(fontSize: 12, color: Colors.white70),
             ),
+            if (controller.customPatternId ==
+                LedEffectSimulator.customKeyframesId) ...[
+              const SizedBox(height: 12),
+              _buildKeyframeBuilder(),
+            ],
             const SizedBox(height: 12),
             SizedBox(
               width: 320,
@@ -430,6 +435,78 @@ class _LightingTabState extends State<LightingTab> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildKeyframeBuilder() {
+    final frames = controller.customKeyframes;
+    final selectedIdx = controller.selectedKeyframeIndex;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.black26,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text(
+                'Keyframes:',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              for (var i = 0; i < frames.length; i++)
+                ChoiceChip(
+                  label: Text('Frame ${i + 1}'),
+                  selected: selectedIdx == i,
+                  onSelected: controller.streamingCustomPattern
+                      ? null
+                      : (_) => controller.selectKeyframe(i),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed: controller.streamingCustomPattern
+                    ? null
+                    : controller.capturePainterToNewKeyframe,
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Add Frame from Painter'),
+              ),
+              OutlinedButton.icon(
+                onPressed: controller.streamingCustomPattern
+                    ? null
+                    : controller.updateSelectedKeyframeFromPainter,
+                icon: const Icon(Icons.save_alt, size: 18),
+                label: Text('Update Frame ${selectedIdx + 1}'),
+              ),
+              OutlinedButton.icon(
+                onPressed: controller.streamingCustomPattern ||
+                        frames.length <= 1
+                    ? null
+                    : controller.deleteSelectedKeyframe,
+                icon: const Icon(Icons.delete_outline, size: 18),
+                label: const Text('Delete Frame'),
+              ),
+              FilterChip(
+                label: const Text('Smooth Blend'),
+                selected: controller.interpolateKeyframes,
+                onSelected: controller.setInterpolateKeyframes,
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

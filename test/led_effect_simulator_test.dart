@@ -104,5 +104,32 @@ void main() {
             reason: '${p.id} should animate over time');
       }
     });
+
+    test('sampleKeyframeSequence steps and interpolates user keyframes', () {
+      final fA = {
+        for (final k in K743Layout.keys)
+          if (!k.isWheel) k.matrixIndex: 0xFF0000,
+      };
+      final fB = {
+        for (final k in K743Layout.keys)
+          if (!k.isWheel) k.matrixIndex: 0x0000FF,
+      };
+
+      final midBlend = LedEffectSimulator.sampleKeyframeSequence(
+        keyframes: [fA, fB],
+        timeSeconds: 0.5,
+        stepRateHz: 1.0,
+        interpolate: true,
+      );
+      expect(midBlend[0], (128 << 16) | 128);
+
+      final stepped = LedEffectSimulator.sampleKeyframeSequence(
+        keyframes: [fA, fB],
+        timeSeconds: 0.5,
+        stepRateHz: 1.0,
+        interpolate: false,
+      );
+      expect(stepped[0], 0xFF0000);
+    });
   });
 }

@@ -48,10 +48,16 @@ class StudioController extends ChangeNotifier {
     0xFFFFFF,
   ];
 
-  String _customPatternId = 'diagonalWave';
+  String _customPatternId = LedEffectSimulator.customKeyframesId;
   double _customPatternFps = 1.5;
   bool _streamingCustomPattern = false;
   int _streamEpoch = 0;
+  final List<Map<int, int>> _customKeyframes = [
+    {for (final k in K743Layout.keys) if (!k.isWheel) k.matrixIndex: 0xE53935},
+    {for (final k in K743Layout.keys) if (!k.isWheel) k.matrixIndex: 0x2979FF},
+  ];
+  int _selectedKeyframeIndex = 0;
+  bool _interpolateKeyframes = true;
 
   // Matrix layers (4 x 512B)
   final List<Uint8List> _matrixLayers = List.generate(K743Constants.layerCount, (i) {
@@ -130,6 +136,9 @@ class StudioController extends ChangeNotifier {
   double get customPatternFps => _customPatternFps;
   double get maxCustomPatternFps => isWireless24g ? 2.0 : 20.0;
   bool get streamingCustomPattern => _streamingCustomPattern;
+  List<Map<int, int>> get customKeyframes => List.unmodifiable(_customKeyframes);
+  int get selectedKeyframeIndex => _selectedKeyframeIndex;
+  bool get interpolateKeyframes => _interpolateKeyframes;
   int get activeLayer => _activeLayer;
   int get selectedKeyNum => _selectedKeyNum;
   Uint8List get activeLayerBuffer => _matrixLayers[_activeLayer];
@@ -498,6 +507,49 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setInterpolateKeyframes(bool value) {
+    _interpolateKeyframes = value;
+    notifyListeners();
+  }
+
+  void selectKeyframe(int index) {
+    if (index < 0 || index >= _customKeyframes.length) return;
+    _selectedKeyframeIndex = index;
+    _perKeyColors
+      ..clear()
+      ..addAll(_customKeyframes[index]);
+    notifyListeners();
+  }
+
+  void capturePainterToNewKeyframe() {
+    _customKeyframes.add(Map<int, int>.from(_perKeyColors));
+    _selectedKeyframeIndex = _customKeyframes.length - 1;
+    _statusMessage = 'Captured Frame ${_selectedKeyframeIndex + 1} from painter.';
+    notifyListeners();
+  }
+
+  void updateSelectedKeyframeFromPainter() {
+    if (_selectedKeyframeIndex < 0 ||
+        _selectedKeyframeIndex >= _customKeyframes.length) {
+      return;
+    }
+    _customKeyframes[_selectedKeyframeIndex] = Map<int, int>.from(_perKeyColors);
+    _statusMessage = 'Updated Frame ${_selectedKeyframeIndex + 1} from painter.';
+    notifyListeners();
+  }
+
+  void deleteSelectedKeyframe() {
+    if (_customKeyframes.length <= 1) return;
+    _customKeyframes.removeAt(_selectedKeyframeIndex);
+    _selectedKeyframeIndex =
+        _selectedKeyframeIndex.clamp(0, _customKeyframes.length - 1);
+    _perKeyColors
+      ..clear()
+      ..addAll(_customKeyframes[_selectedKeyframeIndex]);
+    _statusMessage = 'Deleted keyframe (${_customKeyframes.length} remaining).';
+    notifyListeners();
+  }
+
   Future<void> startCustomPatternStream() async {
     final proto = _protocol;
     if (proto == null || !isConnected) {
@@ -541,10 +593,19 @@ class StudioController extends ChangeNotifier {
           isConnected &&
           _protocol == proto) {
         final frameStartMs = watch.elapsedMilliseconds;
-        final rawFrame = LedEffectSimulator.sampleCustomPattern(
-          patternId: _customPatternId,
-          timeSeconds: frameStartMs / 1000.0,
-        );
+        final tSec = frameStartMs / 1000.0;
+        final rawFrame =
+            _customPatternId == LedEffectSimulator.customKeyframesId
+                ? LedEffectSimulator.sampleKeyframeSequence(
+                    keyframes: _customKeyframes,
+                    timeSeconds: tSec,
+                    stepRateHz: _interpolateKeyframes ? 0.5 : _customPatternFps,
+                    interpolate: _interpolateKeyframes,
+                  )
+                : LedEffectSimulator.sampleCustomPattern(
+                    patternId: _customPatternId,
+                    timeSeconds: tSec,
+                  );
         _perKeyColors
           ..clear()
           ..addAll(rawFrame);

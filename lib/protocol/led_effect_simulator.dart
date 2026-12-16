@@ -19,7 +19,15 @@ class K743CustomPattern {
 class LedEffectSimulator {
   LedEffectSimulator._();
 
+  static const String customKeyframesId = 'customKeyframes';
+
   static const List<K743CustomPattern> customPatterns = [
+    K743CustomPattern(
+      id: customKeyframesId,
+      name: 'My Keyframes (Custom)',
+      description:
+          'Build your own animation using the Per-Key Painter above: capture frames, edit them, and stream with optional smooth blending.',
+    ),
     K743CustomPattern(
       id: 'diagonalWave',
       name: 'Diagonal Wave',
@@ -93,6 +101,48 @@ class LedEffectSimulator {
       out[k.matrixIndex] = rgb;
     }
     return out;
+  }
+
+  /// Samples a user-authored list of per-key RGB24 [keyframes] at [timeSeconds].
+  /// When [interpolate] is true, linearly blends between adjacent frames (wrapping).
+  static Map<int, int> sampleKeyframeSequence({
+    required List<Map<int, int>> keyframes,
+    required double timeSeconds,
+    double stepRateHz = 1.0,
+    bool interpolate = true,
+  }) {
+    if (keyframes.isEmpty) return const {};
+    if (keyframes.length == 1) return Map<int, int>.from(keyframes.first);
+
+    final pos = (timeSeconds * stepRateHz).abs();
+    final idxA = pos.floor() % keyframes.length;
+    final idxB = (idxA + 1) % keyframes.length;
+    final frac = interpolate ? (pos - pos.floor()) : 0.0;
+    final frameA = keyframes[idxA];
+    final frameB = keyframes[idxB];
+
+    final out = <int, int>{};
+    for (final k in K743Layout.keys) {
+      if (k.isWheel) continue;
+      final cA = frameA[k.matrixIndex] ?? 0x000000;
+      if (frac <= 0.001) {
+        out[k.matrixIndex] = cA;
+      } else {
+        final cB = frameB[k.matrixIndex] ?? 0x000000;
+        out[k.matrixIndex] = _lerpRgb24(cA, cB, frac);
+      }
+    }
+    return out;
+  }
+
+  static int _lerpRgb24(int a, int b, double t) {
+    final f = t.clamp(0.0, 1.0);
+    final ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
+    final br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
+    final r = (ar + (br - ar) * f).round().clamp(0, 255);
+    final g = (ag + (bg - ag) * f).round().clamp(0, 255);
+    final bl = (ab + (bb - ab) * f).round().clamp(0, 255);
+    return (r << 16) | (g << 8) | bl;
   }
 
   static Map<int, int> sampleFrame({
