@@ -75,7 +75,7 @@ void main() {
         () async {
       final led = await proto.getLedConfig();
       led.rawBuffer[0x60] = 0xAB; // simulate unknown firmware byte
-      led.hwMode = 3; // Breathing (uiIdx = 1)
+      led.hwMode = 2; // Respire (tableIndex = 1)
       led.brightnessLevel = 4; // HW 20
       led.speedLevel = 1;
       led.colorSlot = 2;
@@ -84,12 +84,13 @@ void main() {
       await proto.setLedConfig(led);
       final reloaded = await proto.getLedConfig();
       expect(reloaded.rawBuffer[0x60], 0xAB);
-      expect(reloaded.hwMode, 3);
+      expect(reloaded.hwMode, 2);
       expect(reloaded.brightnessLevel, 4);
       expect(reloaded.speedLevel, 1);
       expect(reloaded.colorSlot, 2);
       expect(reloaded.sleepMinutes, 30);
-      expect(reloaded.rawBuffer[0x0A], 3);
+      expect(reloaded.rawBuffer[0x09], 0);
+      expect(reloaded.rawBuffer[0x0A], 2);
       expect(reloaded.rawBuffer[0x38], 0xFF);
       expect(reloaded.rawBuffer[0x39], 0xFF);
       expect(reloaded.rawBuffer[0x7E], 0x5A);
@@ -226,7 +227,7 @@ void main() {
         () async {
       final led = await proto.getLedConfig();
       led.rawBuffer[0x61] = 0x77;
-      led.hwMode = 15; // uiIdx = 4
+      led.hwMode = 5; // Raindrops (tableIndex = 4)
       led.brightnessLevel = 5;
       led.speedLevel = 4;
       led.colorSlot = 3;
@@ -235,12 +236,13 @@ void main() {
       await proto.setLedConfig(led);
       final reloaded = await proto.getLedConfig();
       expect(reloaded.rawBuffer[0x61], 0x77);
-      expect(reloaded.hwMode, 15);
+      expect(reloaded.hwMode, 5);
       expect(reloaded.brightnessLevel, 5);
       expect(reloaded.speedLevel, 4);
       expect(reloaded.colorSlot, 3);
       expect(reloaded.sleepMinutes, 60);
-      expect(reloaded.rawBuffer[0x0A], 15);
+      expect(reloaded.rawBuffer[0x09], 0);
+      expect(reloaded.rawBuffer[0x0A], 5);
       expect(reloaded.rawBuffer[0x38], 0xFF);
       expect(reloaded.rawBuffer[0x39], 0xFF);
       expect(reloaded.rawBuffer[0x3A + 2 * 4], 24);

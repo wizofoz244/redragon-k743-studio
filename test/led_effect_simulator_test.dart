@@ -54,9 +54,9 @@ void main() {
       expect(frame.values.every((c) => c == expected), isTrue);
     });
 
-    test('Per-Key Custom delegates to calibrated perKeyColors', () {
+    test('Self-Define delegates to calibrated perKeyColors', () {
       final frame = LedEffectSimulator.sampleFrame(
-        hwMode: 29,
+        hwMode: 21,
         timeSeconds: 0.5,
         brightnessLevel: 5,
         speedLevel: 2,

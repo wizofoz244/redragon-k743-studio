@@ -25,14 +25,14 @@ class LedEffectSimulator {
     double? lastTriggerSeconds,
   }) {
     final bright = (brightnessLevel.clamp(0, 5)) / 5.0;
-    if (hwMode == 0 || hwMode == 21 || bright <= 0.0) {
+    if (hwMode == 0 || bright <= 0.0) {
       return {
         for (final k in K743Layout.keys)
           if (!k.isWheel) k.matrixIndex: 0x000000,
       };
     }
 
-    if (hwMode == 29) {
+    if (hwMode == 21) {
       return {
         for (final k in K743Layout.keys)
           if (!k.isWheel)
@@ -114,17 +114,17 @@ class LedEffectSimulator {
       case 1: // Fixed On
         return isRainbow ? _hsvToRgb24((nx * 360) % 360, 1.0, 1.0) : baseColor;
 
-      case 3: // Respire
+      case 2: // Respire
         final phase = (math.sin(t * 2.4) * 0.5 + 0.5);
         final c = isRainbow
             ? paletteColors[(t / 2.6).floor() % paletteColors.length]
             : baseColor;
         return _scaleRgb(c, 0.08 + phase * 0.92);
 
-      case 2: // Rainbow
+      case 3: // Rainbow
         return _hsvToRgb24((t * 70) % 360, 1.0, 1.0);
 
-      case 19: // Flash Away
+      case 4: // Flash Away
         final rowMatch = (ny - ty).abs() < 0.08;
         final beamX = (triggerAge * 1.6) % 1.2;
         final dx = math.min((nx - (tx + beamX)).abs(), (nx - (tx - beamX)).abs());
@@ -134,7 +134,7 @@ class LedEffectSimulator {
             : baseColor;
         return _scaleRgb(c, (0.06 + glow * 0.94).clamp(0.0, 1.0));
 
-      case 15: // Raindrops
+      case 5: // Raindrops
         final col = (nx * 16).floor();
         final speedCol = 0.7 + ((col * 37) % 10) * 0.07;
         final offset = ((col * 53) % 100) / 100.0;
@@ -146,12 +146,7 @@ class LedEffectSimulator {
             : baseColor;
         return _scaleRgb(c, (0.05 + v * 0.95).clamp(0.0, 1.0));
 
-      case 13: // Rainbow Wheel
-        final angle = math.atan2(ny - 0.5, nx - 0.5);
-        final deg = ((angle / math.pi) * 180 + t * 140) % 360;
-        return _hsvToRgb24((deg + 360) % 360, 1.0, 1.0);
-
-      case 20: // Ripples Shining
+      case 7: // Ripples Shining
         final dist = math.sqrt(math.pow(nx - tx, 2) + math.pow(ny - ty, 2));
         final radius = triggerAge * 0.85;
         final ring = math.exp(-math.pow((dist - radius) * 7.5, 2));
@@ -160,7 +155,7 @@ class LedEffectSimulator {
             : baseColor;
         return _scaleRgb(c, (0.08 + ring * 0.92).clamp(0.0, 1.0));
 
-      case 16: // Stars Twinkle
+      case 8: // Stars Twinkle
         final hash = ((keyIndex * 1103515245 + 12345) & 0xFFFF) / 65535.0;
         final v = math.pow((math.sin(t * 3.5 + hash * 20.0) * 0.5 + 0.5), 3).toDouble();
         final c = isRainbow
@@ -168,15 +163,7 @@ class LedEffectSimulator {
             : baseColor;
         return _scaleRgb(c, (0.05 + v * 0.95).clamp(0.0, 1.0));
 
-      case 18: // Shadow Disappear
-        final dist = math.sqrt(math.pow(nx - tx, 2) + math.pow(ny - ty, 2));
-        final hit = dist < 0.065 ? math.exp(-triggerAge * 2.6) : 0.0;
-        final c = isRainbow
-            ? _hsvToRgb24((keyIndex * 29 + t * 90) % 360, 1.0, 1.0)
-            : baseColor;
-        return _scaleRgb(c, hit.clamp(0.05, 1.0));
-
-      case 5: // Retro Snake
+      case 10: // Retro Snake
         final head = (t * 14.0) % 84;
         var diff = (keyIndex - head) % 84;
         if (diff < 0) diff += 84;
@@ -186,7 +173,7 @@ class LedEffectSimulator {
             : baseColor;
         return _scaleRgb(c, v.clamp(0.0, 1.0));
 
-      case 7: // Neon Stream
+      case 11: // Neon Stream
         final pos = (nx * 0.85 + ny * 0.35 - t * 0.55);
         if (isRainbow) {
           return _hsvToRgb24(((pos * 360) % 360 + 360) % 360, 1.0, 1.0);
@@ -194,7 +181,7 @@ class LedEffectSimulator {
         final v = math.sin(pos * math.pi * 2) * 0.5 + 0.5;
         return _scaleRgb(baseColor, 0.18 + v * 0.82);
 
-      case 17: // Reaction
+      case 12: // Reaction
         final dist = math.sqrt(math.pow(nx - tx, 2) + math.pow(ny - ty, 2));
         final hit = dist < 0.09 ? math.exp(-triggerAge * 2.2) : 0.0;
         final c = isRainbow
@@ -202,7 +189,7 @@ class LedEffectSimulator {
             : baseColor;
         return _scaleRgb(c, hit.clamp(0.06, 1.0));
 
-      case 12: // Sine Wave
+      case 13: // Sine Wave
         final waveY = 0.5 + math.sin(nx * math.pi * 2.5 - t * 3.0) * 0.32;
         final v = math.exp(-math.pow((ny - waveY) * 5.0, 2));
         final c = isRainbow
@@ -210,26 +197,16 @@ class LedEffectSimulator {
             : baseColor;
         return _scaleRgb(c, (0.1 + v * 0.9).clamp(0.0, 1.0));
 
-      case 8: // Retinue Scanning
-        final p1 = (t * 0.9) % 1.0;
-        final d1 = (nx - p1).abs();
-        final d2 = ((1.0 - nx) - p1).abs();
-        final v = math.max(math.exp(-d1 * d1 * 60), math.exp(-d2 * d2 * 60));
-        final c = isRainbow
-            ? _hsvToRgb24((nx * 360 - t * 120) % 360, 1.0, 1.0)
-            : baseColor;
-        return _scaleRgb(c, (0.08 + v * 0.92).clamp(0.0, 1.0));
-
-      case 28: // Rotating Windmill
+      case 15: // Rotating Windmill
         final angle = math.atan2(ny - 0.5, nx - 0.5);
         final deg = ((angle / math.pi) * 180 + t * 160) % 360;
         return _hsvToRgb24((deg + 360) % 360, 1.0, 1.0);
 
-      case 30: // Colorful Waterfall
+      case 16: // Colorful Waterfall
         final hue = (((ny * 360 - t * 140) % 360) + 360) % 360;
         return _hsvToRgb24(hue, 1.0, 1.0);
 
-      case 14: // Blossoming
+      case 17: // Blossoming
         final r = math.sqrt(math.pow(nx - 0.5, 2) + math.pow(ny - 0.5, 2));
         final hue = (((r * 380 - t * 140) % 360) + 360) % 360;
         return _hsvToRgb24(hue, 1.0, 1.0);

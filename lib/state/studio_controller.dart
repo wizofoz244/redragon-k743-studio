@@ -465,8 +465,8 @@ class StudioController extends ChangeNotifier {
           ),
       };
       await proto.setPerKeyRgb(calibrated);
-      // Also switch LED mode to Per-Key Custom (hwMode 29)
-      updateLedDraft(hwMode: 29);
+      // Also switch LED mode to Self-Define (hwMode 21, buf[0x09]=1)
+      updateLedDraft(hwMode: 21);
       await applyLedConfig();
       _statusMessage = 'Uploaded calibrated Per-Key RGB map.';
     } catch (e) {

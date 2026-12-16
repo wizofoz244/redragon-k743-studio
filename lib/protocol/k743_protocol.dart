@@ -35,15 +35,16 @@ class K743LedState {
     final hasTable = raw[0x38] == 0xFF && raw[0x39] == 0xFF;
     final hwMode = hasTable
         ? raw[0x0A]
-        : (raw[0x0A] != 0 ? raw[0x0A] : (raw[0x21] != 0 ? raw[0x21] : 5));
-    final uiIdx = K743Layout.ledModes.indexWhere((m) => m.hwMode == hwMode);
+        : (raw[0x0A] != 0 ? raw[0x0A] : (raw[0x21] != 0 ? raw[0x21] : 10));
+    final modeDef = K743Layout.modeByHwId(hwMode);
+    final tableIdx = modeDef?.tableIndex ?? -1;
 
     int colorSlot;
     int hwBright;
     int hwSpeed;
-    if (uiIdx >= 0 && 0x3B + 2 * uiIdx < raw.length) {
-      hwBright = raw[0x3A + 2 * uiIdx];
-      final packed = raw[0x3B + 2 * uiIdx];
+    if (tableIdx >= 0 && 0x3B + 2 * tableIdx < raw.length) {
+      hwBright = raw[0x3A + 2 * tableIdx];
+      final packed = raw[0x3B + 2 * tableIdx];
       hwSpeed = (packed >> 4) & 0x0F;
       colorSlot = packed & 0x0F;
     } else {
@@ -92,7 +93,7 @@ class K743LedState {
     out[0x02] = debounceLevel & 0xFF;
     out[0x03] = debounceLevel & 0xFF;
     out[0x05] = 0x00;
-    out[0x09] = hwMode == 29 ? 0x01 : 0x00; // GaoshouIndex (18) flag
+    out[0x09] = hwMode == 21 ? 0x01 : 0x00; // Self-Define flag (Wireshark verified)
     out[0x0A] = hwMode & 0xFF;
     out[0x16] = tapDelay & 0xFF;
     out[0x18] = sleepMinutes & 0xFF;
@@ -100,10 +101,10 @@ class K743LedState {
     out[0x38] = 0xFF;
     out[0x39] = 0xFF;
 
-    final uiIdx = K743Layout.ledModes.indexWhere((m) => m.hwMode == hwMode);
-    if (uiIdx >= 0 && 0x3B + 2 * uiIdx < 0x7E) {
-      out[0x3A + 2 * uiIdx] = brightHw & 0xFF;
-      out[0x3B + 2 * uiIdx] = ((speedHw & 0x0F) << 4) | (colorSlot & 0x0F);
+    final tableIdx = K743Layout.modeByHwId(hwMode)?.tableIndex ?? -1;
+    if (tableIdx >= 0 && 0x3B + 2 * tableIdx < 0x7E) {
+      out[0x3A + 2 * tableIdx] = brightHw & 0xFF;
+      out[0x3B + 2 * tableIdx] = ((speedHw & 0x0F) << 4) | (colorSlot & 0x0F);
     }
 
     out[0x7E] = K743Constants.magicByte0;

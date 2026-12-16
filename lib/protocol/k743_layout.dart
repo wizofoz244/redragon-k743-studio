@@ -32,6 +32,7 @@ class K743LedMode {
   const K743LedMode({
     required this.uiIndex,
     required this.hwMode,
+    required this.tableIndex,
     required this.name,
     required this.hasSpeed,
     required this.hasBrightness,
@@ -42,6 +43,7 @@ class K743LedMode {
 
   final int uiIndex;
   final int hwMode;
+  final int tableIndex;
   final String name;
   final bool hasSpeed;
   final bool hasBrightness;
@@ -74,27 +76,24 @@ class K743Layout {
 
   static const List<String> layerNames = ['Base', 'FN1', 'FN2', 'Tap'];
 
-  /// All 19 hardware LED modes (LedOpt1..LedOpt19 in KB.ini + official en.xml tc_kb_led* names).
+  /// All 16 hardware LED modes verified from KB.ini (LedMask=0x22120), en.xml, and Wireshark.
   static const List<K743LedMode> ledModes = [
-    K743LedMode(uiIndex: 1, hwMode: 1, name: 'Fixed On', hasSpeed: false, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
-    K743LedMode(uiIndex: 2, hwMode: 3, name: 'Respire', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
-    K743LedMode(uiIndex: 3, hwMode: 2, name: 'Rainbow', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: false, hasColor: false),
-    K743LedMode(uiIndex: 4, hwMode: 19, name: 'Flash Away', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
-    K743LedMode(uiIndex: 5, hwMode: 15, name: 'Raindrops', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
-    K743LedMode(uiIndex: 6, hwMode: 13, name: 'Rainbow Wheel', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
-    K743LedMode(uiIndex: 7, hwMode: 20, name: 'Ripples Shining', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
-    K743LedMode(uiIndex: 8, hwMode: 16, name: 'Stars Twinkle', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
-    K743LedMode(uiIndex: 9, hwMode: 18, name: 'Shadow Disappear', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
-    K743LedMode(uiIndex: 10, hwMode: 5, name: 'Retro Snake', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
-    K743LedMode(uiIndex: 11, hwMode: 7, name: 'Neon Stream', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
-    K743LedMode(uiIndex: 12, hwMode: 17, name: 'Reaction', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
-    K743LedMode(uiIndex: 13, hwMode: 12, name: 'Sine Wave', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
-    K743LedMode(uiIndex: 14, hwMode: 8, name: 'Retinue Scanning', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
-    K743LedMode(uiIndex: 15, hwMode: 28, name: 'Rotating Windmill', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: false, hasColor: false),
-    K743LedMode(uiIndex: 16, hwMode: 30, name: 'Colorful Waterfall', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: false, hasColor: false),
-    K743LedMode(uiIndex: 17, hwMode: 14, name: 'Blossoming', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: false, hasColor: false),
-    K743LedMode(uiIndex: 18, hwMode: 29, name: 'Rotating Storm', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
-    K743LedMode(uiIndex: 19, hwMode: 0, name: 'OFF', hasSpeed: false, hasBrightness: false, hasDirection: false, hasRandom: false, hasColor: false),
+    K743LedMode(uiIndex: 1, hwMode: 1, tableIndex: 0, name: 'Fixed On', hasSpeed: false, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
+    K743LedMode(uiIndex: 2, hwMode: 2, tableIndex: 1, name: 'Respire', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
+    K743LedMode(uiIndex: 3, hwMode: 3, tableIndex: 2, name: 'Rainbow', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: false, hasColor: false),
+    K743LedMode(uiIndex: 4, hwMode: 4, tableIndex: 3, name: 'Flash Away', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
+    K743LedMode(uiIndex: 5, hwMode: 5, tableIndex: 4, name: 'Raindrops', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
+    K743LedMode(uiIndex: 6, hwMode: 7, tableIndex: 6, name: 'Ripples Shining', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
+    K743LedMode(uiIndex: 7, hwMode: 8, tableIndex: 7, name: 'Stars Twinkle', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
+    K743LedMode(uiIndex: 8, hwMode: 10, tableIndex: 9, name: 'Retro Snake', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
+    K743LedMode(uiIndex: 9, hwMode: 11, tableIndex: 10, name: 'Neon Stream', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
+    K743LedMode(uiIndex: 10, hwMode: 12, tableIndex: 11, name: 'Reaction', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
+    K743LedMode(uiIndex: 11, hwMode: 13, tableIndex: 12, name: 'Sine Wave', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: true, hasColor: true),
+    K743LedMode(uiIndex: 12, hwMode: 15, tableIndex: 14, name: 'Rotating Windmill', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: false, hasColor: false),
+    K743LedMode(uiIndex: 13, hwMode: 16, tableIndex: 15, name: 'Colorful Waterfall', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: false, hasColor: false),
+    K743LedMode(uiIndex: 14, hwMode: 17, tableIndex: 16, name: 'Blossoming', hasSpeed: true, hasBrightness: true, hasDirection: false, hasRandom: false, hasColor: false),
+    K743LedMode(uiIndex: 15, hwMode: 21, tableIndex: 18, name: 'Self-Define', hasSpeed: false, hasBrightness: false, hasDirection: false, hasRandom: false, hasColor: false),
+    K743LedMode(uiIndex: 16, hwMode: 0, tableIndex: 18, name: 'OFF', hasSpeed: false, hasBrightness: false, hasDirection: false, hasRandom: false, hasColor: false),
   ];
 
   static K743LedMode? modeByHwId(int hwMode) {

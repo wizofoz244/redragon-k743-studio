@@ -44,7 +44,7 @@ class _LightingTabState extends State<LightingTab> {
       if (!mounted) return;
       final led = controller.ledState;
       // Skip unnecessary repaints on static modes when no reactive trigger is active
-      if (led.hwMode == 0 || led.hwMode == 21) return;
+      if (led.hwMode == 0) return;
       setState(() {
         _timeSeconds = _clock.elapsedMilliseconds / 1000.0;
       });
@@ -72,7 +72,7 @@ class _LightingTabState extends State<LightingTab> {
   @override
   Widget build(BuildContext context) {
     final led = controller.ledState;
-    final activeMode = K743Layout.modeByHwId(led.hwMode) ?? K743Layout.ledModes[9];
+    final activeMode = K743Layout.modeByHwId(led.hwMode) ?? K743Layout.ledModes[7];
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
