@@ -6,6 +6,7 @@ import '../protocol/k743_constants.dart';
 import '../protocol/k743_layout.dart';
 import '../protocol/k743_protocol.dart';
 import '../protocol/k743_transport.dart';
+import '../protocol/led_effect_simulator.dart';
 import '../protocol/rgb565_encoder.dart';
 import '../protocol/web_hid_factory.dart';
 
@@ -46,6 +47,11 @@ class StudioController extends ChangeNotifier {
     0x0080FF,
     0xFFFFFF,
   ];
+
+  String _customPatternId = 'diagonalWave';
+  double _customPatternFps = 1.5;
+  bool _streamingCustomPattern = false;
+  int _streamEpoch = 0;
 
   // Matrix layers (4 x 512B)
   final List<Uint8List> _matrixLayers = List.generate(K743Constants.layerCount, (i) {
@@ -120,6 +126,10 @@ class StudioController extends ChangeNotifier {
   double get gGain => _gGain;
   double get bGain => _bGain;
   List<int> get paletteColors => List.unmodifiable(_paletteColors);
+  String get customPatternId => _customPatternId;
+  double get customPatternFps => _customPatternFps;
+  double get maxCustomPatternFps => isWireless24g ? 2.0 : 20.0;
+  bool get streamingCustomPattern => _streamingCustomPattern;
   int get activeLayer => _activeLayer;
   int get selectedKeyNum => _selectedKeyNum;
   Uint8List get activeLayerBuffer => _matrixLayers[_activeLayer];
@@ -217,6 +227,7 @@ class StudioController extends ChangeNotifier {
   }
 
   Future<void> disconnect({bool silent = false}) async {
+    stopCustomPatternStream();
     _detachLogs();
     final old = _transport;
     _transport = null;
@@ -477,6 +488,105 @@ class StudioController extends ChangeNotifier {
     }
   }
 
+  void setCustomPatternId(String id) {
+    _customPatternId = id;
+    notifyListeners();
+  }
+
+  void setCustomPatternFps(double fps) {
+    _customPatternFps = fps.clamp(0.5, maxCustomPatternFps);
+    notifyListeners();
+  }
+
+  Future<void> startCustomPatternStream() async {
+    final proto = _protocol;
+    if (proto == null || !isConnected) {
+      _errorMessage = 'Connect keyboard or enable Simulator Mode first.';
+      notifyListeners();
+      return;
+    }
+    if (_streamingCustomPattern) return;
+
+    _clearMessages();
+    _streamingCustomPattern = true;
+    final epoch = ++_streamEpoch;
+    _customPatternFps = _customPatternFps.clamp(0.5, maxCustomPatternFps);
+    notifyListeners();
+
+    try {
+      if (ledState.hwMode != 21) {
+        updateLedDraft(hwMode: 21);
+        final latest = await proto.getLedConfig();
+        final merged = K743LedState(
+          rawBuffer: latest.rawBuffer,
+          hwMode: 21,
+          colorSlot: ledState.colorSlot,
+          brightnessLevel: ledState.brightnessLevel,
+          speedLevel: ledState.speedLevel,
+          debounceLevel: ledState.debounceLevel,
+          tapDelay: ledState.tapDelay,
+          sleepMinutes: ledState.sleepMinutes,
+        );
+        await proto.setLedConfig(merged);
+        _ledState = merged;
+      }
+
+      _statusMessage =
+          'Streaming custom pattern ($_customPatternId @ ${_customPatternFps.toStringAsFixed(1)} FPS).';
+      notifyListeners();
+
+      final watch = Stopwatch()..start();
+      while (_streamingCustomPattern &&
+          epoch == _streamEpoch &&
+          isConnected &&
+          _protocol == proto) {
+        final frameStartMs = watch.elapsedMilliseconds;
+        final rawFrame = LedEffectSimulator.sampleCustomPattern(
+          patternId: _customPatternId,
+          timeSeconds: frameStartMs / 1000.0,
+        );
+        _perKeyColors
+          ..clear()
+          ..addAll(rawFrame);
+        notifyListeners();
+
+        final calibrated = {
+          for (final e in rawFrame.entries)
+            e.key: K743Protocol.calibrateRgb24(
+              e.value,
+              rGain: _rGain,
+              gGain: _gGain,
+              bGain: _bGain,
+            ),
+        };
+        await proto.setPerKeyRgb(calibrated);
+
+        if (!_streamingCustomPattern || epoch != _streamEpoch) break;
+        final targetMs = (1000.0 / _customPatternFps).round();
+        final elapsedMs = watch.elapsedMilliseconds - frameStartMs;
+        final waitMs = (targetMs - elapsedMs).clamp(16, 5000);
+        await Future<void>.delayed(Duration(milliseconds: waitMs));
+      }
+    } catch (e) {
+      if (_streamingCustomPattern && epoch == _streamEpoch) {
+        _errorMessage = 'Custom pattern stream stopped: $e';
+      }
+    } finally {
+      if (epoch == _streamEpoch) {
+        _streamingCustomPattern = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  void stopCustomPatternStream() {
+    if (!_streamingCustomPattern) return;
+    _streamEpoch++;
+    _streamingCustomPattern = false;
+    _statusMessage = 'Stopped custom pattern stream.';
+    notifyListeners();
+  }
+
   // --- Keymap ---
   void setActiveLayer(int layer) {
     _activeLayer = layer.clamp(0, K743Constants.layerCount - 1);
@@ -690,6 +800,7 @@ class StudioController extends ChangeNotifier {
 
   @override
   void dispose() {
+    stopCustomPatternStream();
     _detachLogs();
     _transport?.dispose();
     super.dispose();

@@ -2,12 +2,98 @@ import 'dart:math' as math;
 import 'k743_layout.dart';
 import 'k743_protocol.dart';
 
-/// Pure-Dart software simulator approximating the K743SP-PRO-RGB hardware LED modes.
-/// Note: Firmware patterns run on the keyboard MCU and cannot be read back over HID;
-/// this provides an interactive real-time preview driven by mode, color slot, speed,
-/// brightness, and white-balance calibration.
+class K743CustomPattern {
+  const K743CustomPattern({
+    required this.id,
+    required this.name,
+    required this.description,
+  });
+
+  final String id;
+  final String name;
+  final String description;
+}
+
+/// Pure-Dart software simulator approximating the K743SP-PRO-RGB hardware LED modes
+/// and generating host-streamed Self-Define custom moving patterns.
 class LedEffectSimulator {
   LedEffectSimulator._();
+
+  static const List<K743CustomPattern> customPatterns = [
+    K743CustomPattern(
+      id: 'diagonalWave',
+      name: 'Diagonal Wave',
+      description: 'Smooth rainbow spectrum sweeping diagonally across keys.',
+    ),
+    K743CustomPattern(
+      id: 'rainbowSpiral',
+      name: 'Rainbow Spiral',
+      description: 'Rotating radial hue vortex centered on the keyboard.',
+    ),
+    K743CustomPattern(
+      id: 'breathingGradient',
+      name: 'Breathing Gradient',
+      description: 'Slow cyan-to-magenta dual-tone pulse.',
+    ),
+    K743CustomPattern(
+      id: 'auroraPulse',
+      name: 'Aurora Pulse',
+      description: 'Drifting emerald, teal, and violet northern-lights waves.',
+    ),
+    K743CustomPattern(
+      id: 'cyberSweep',
+      name: 'Cyber Sweep',
+      description: 'Sweeping crimson & electric-blue scanner beam.',
+    ),
+  ];
+
+  /// Generates an uncalibrated 84-key RGB24 frame for host-streamed Self-Define animations.
+  static Map<int, int> sampleCustomPattern({
+    required String patternId,
+    required double timeSeconds,
+  }) {
+    final out = <int, int>{};
+    for (final k in K743Layout.keys) {
+      if (k.isWheel) continue;
+      final nx = ((k.x1 + k.x2) / 2) / K743Layout.canvasWidth;
+      final ny = ((k.y1 + k.y2) / 2) / K743Layout.canvasHeight;
+      final int rgb;
+      switch (patternId) {
+        case 'rainbowSpiral':
+          final angle = math.atan2(ny - 0.5, nx - 0.5);
+          final deg = (((angle / math.pi) * 180 + timeSeconds * 75) % 360 + 360) % 360;
+          rgb = _hsvToRgb24(deg, 1.0, 1.0);
+          break;
+        case 'breathingGradient':
+          final wave = math.sin(timeSeconds * 1.4 + nx * 2.0) * 0.5 + 0.5;
+          final hue = 190.0 + wave * 120.0;
+          final val = 0.25 + 0.75 * (math.sin(timeSeconds * 1.6) * 0.5 + 0.5);
+          rgb = _hsvToRgb24(hue % 360, 0.95, val);
+          break;
+        case 'auroraPulse':
+          final w1 = math.sin(nx * 4.5 + timeSeconds * 0.9) * 0.5 + 0.5;
+          final w2 = math.cos(ny * 4.0 - timeSeconds * 0.7) * 0.5 + 0.5;
+          final hue = (135 + w1 * 110 + w2 * 55) % 360;
+          rgb = _hsvToRgb24(hue, 0.9, 0.35 + 0.65 * w1);
+          break;
+        case 'cyberSweep':
+          final beam = (math.sin(timeSeconds * 1.8) * 0.5 + 0.5);
+          final dist = (nx - beam).abs();
+          final glow = math.exp(-dist * dist * 28.0);
+          final hue = dist < 0.14 ? 350.0 : 210.0;
+          rgb = _hsvToRgb24(hue, 1.0, (0.12 + glow * 0.88).clamp(0.0, 1.0));
+          break;
+        case 'diagonalWave':
+        default:
+          final pos = nx * 0.75 + ny * 0.35 - timeSeconds * 0.28;
+          final hue = ((pos * 360) % 360 + 360) % 360;
+          rgb = _hsvToRgb24(hue, 1.0, 1.0);
+          break;
+      }
+      out[k.matrixIndex] = rgb;
+    }
+    return out;
+  }
 
   static Map<int, int> sampleFrame({
     required int hwMode,
@@ -45,7 +131,8 @@ class LedEffectSimulator {
       };
     }
 
-    final speedMul = 0.45 + speedLevel.clamp(0, 4) * 0.42;
+    // Calibrated to match physical K743 firmware animation pacing across Speed 1..5
+    final speedMul = 0.18 + speedLevel.clamp(0, 4) * 0.16;
     final t = timeSeconds * speedMul;
     final isRainbow = colorSlot >= 7;
     final baseColor = isRainbow

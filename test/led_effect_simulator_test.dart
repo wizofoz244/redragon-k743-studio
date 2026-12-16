@@ -86,5 +86,23 @@ void main() {
             reason: 'mode ${m.name} should light keys');
       }
     });
+
+    test('All custom live-stream patterns produce 84-key dynamic frames', () {
+      for (final p in LedEffectSimulator.customPatterns) {
+        final f0 = LedEffectSimulator.sampleCustomPattern(
+          patternId: p.id,
+          timeSeconds: 0.0,
+        );
+        final f1 = LedEffectSimulator.sampleCustomPattern(
+          patternId: p.id,
+          timeSeconds: 1.5,
+        );
+        expect(f0.length, 84, reason: '${p.id} key count');
+        expect(f0.values.any((c) => c != 0), isTrue,
+            reason: '${p.id} should light keys');
+        expect(f0, isNot(equals(f1)),
+            reason: '${p.id} should animate over time');
+      }
+    });
   });
 }

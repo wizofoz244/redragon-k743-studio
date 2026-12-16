@@ -330,7 +330,106 @@ class _LightingTabState extends State<LightingTab> {
               ),
             ),
           ),
+          const SizedBox(height: 16),
+          _buildCustomPatternStreamCard(),
         ],
+      ),
+    );
+  }
+
+  Widget _buildCustomPatternStreamCard() {
+    final maxFps = controller.maxCustomPatternFps;
+    final fps = controller.customPatternFps.clamp(0.5, maxFps);
+    final selectedPattern = LedEffectSimulator.customPatterns.firstWhere(
+      (p) => p.id == controller.customPatternId,
+      orElse: () => LedEffectSimulator.customPatterns.first,
+    );
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.animation, color: Color(0xFFFFB74D)),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Custom Live Animation Stream (Self-Define)',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: !controller.isConnected
+                      ? null
+                      : controller.streamingCustomPattern
+                          ? controller.stopCustomPatternStream
+                          : (controller.busy
+                              ? null
+                              : controller.startCustomPatternStream),
+                  icon: Icon(
+                    controller.streamingCustomPattern
+                        ? Icons.stop
+                        : Icons.play_arrow,
+                  ),
+                  label: Text(
+                    controller.streamingCustomPattern
+                        ? 'Stop Stream'
+                        : 'Start Stream',
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              controller.isWireless24g
+                  ? '2.4GHz Wireless: capped at 2.0 FPS (27 packets/frame) for slow ambient fades. Switch to Wired USB for smooth 20 FPS waves.'
+                  : 'Wired USB / Simulator: 1 packet per frame, supporting smooth animations up to 20 FPS.',
+              style: const TextStyle(fontSize: 12, color: Colors.white60),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final p in LedEffectSimulator.customPatterns)
+                  ChoiceChip(
+                    label: Text(p.name),
+                    selected: controller.customPatternId == p.id,
+                    onSelected: (_) => controller.setCustomPatternId(p.id),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              selectedPattern.description,
+              style: const TextStyle(fontSize: 12, color: Colors.white70),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: 320,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Frame Rate: ${fps.toStringAsFixed(1)} FPS'),
+                  Slider(
+                    value: fps,
+                    min: 0.5,
+                    max: maxFps,
+                    divisions: ((maxFps - 0.5) * 2).round().clamp(1, 39),
+                    onChanged: controller.setCustomPatternFps,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
