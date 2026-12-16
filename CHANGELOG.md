@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0] - 2026-12-16
+
+### Fixed
+- Aligned all 16 K743 hardware LED modes (`1..21`, `0`) with Wireshark USBPcap captures and `KB.ini` (`LedMask=0x22120`), including official Redragon mode names (`Fixed On` through `Self-Define` and `OFF`), `Self-Define` `buf[0x09] = 1` flag, and `0x493810` non-LowDelay `SetLED`/`GetLED` buffer offsets.
+- Skipped unsupported `GetMatrix` (`0x41`) and `GetGame` (`0x42`) reads on 2.4GHz wireless for instant connection.
+- Calibrated `LedEffectSimulator` animation speed (`speedMul`) to match physical keyboard pacing.
+
+### Added
+- **Custom Live Animation Stream (`Self-Define`)** with 5 built-in patterns (`Diagonal Wave`, `Rainbow Spiral`, `Breathing Gradient`, `Aurora Pulse`, `Cyber Sweep`), non-overlapping frame streaming (`0.5–2.0 FPS` on 2.4GHz, up to `20 FPS` on Wired USB), and a live **Play/Pause Preview** player.
+- **Custom Keyframe Animation Builder (`My Keyframes`)** integrated with the Per-Key RGB Painter (`Add Frame from Painter`, `Update Frame`, `Delete Frame`, and `Smooth Blend` RGB interpolation).
+- Per-channel R/G/B white-balance calibration for Per-Key RGB and the 7-slot hardware color palette.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added
