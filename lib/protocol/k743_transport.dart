@@ -115,7 +115,7 @@ class MockK743Transport implements K743Transport {
     _ledConfig = Uint8List(K743Constants.ledConfigLength);
     _ledConfig[0x02] = 2; // debounce
     _ledConfig[0x03] = 2;
-    _ledConfig[0x0A] = 5; // Flowing Stream (hwMode 5 -> uiIndex 10, uiIdx 9)
+    _ledConfig[0x0A] = 5; // Retro Snake (hwMode 5 -> uiIndex 10, uiIdx 9)
     _ledConfig[0x16] = 10; // tap delay
     _ledConfig[0x18] = 10; // sleep 10 min
     _ledConfig[0x38] = 0xFF;
