@@ -3,7 +3,7 @@ class K743Constants {
   K743Constants._();
 
   static const String appVersion = '0.4.0';
-  static const String buildNumber = '4';
+  static const String buildNumber = '5';
   static const String appVersionLabel = 'v$appVersion+$buildNumber';
 
   static const String modelName = 'Redragon K743-RGB-PRO';

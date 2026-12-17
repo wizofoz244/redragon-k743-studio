@@ -95,7 +95,7 @@ class _PacketInspectorTabState extends State<PacketInspectorTab> {
                         final badgeColor = e.kind == HidPacketKind.info
                             ? Colors.amber
                             : (isTx
-                                ? const Color(0xFFE53935)
+                                ? const Color(0xFF64B5F6)
                                 : const Color(0xFF26C6DA));
                         final kindLabel = e.kind == HidPacketKind.info
                             ? 'INFO'
