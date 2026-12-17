@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.0] - 2026-12-17
+
+### Added
+- **Native Windows Desktop HID (`WindowsFfiHidTransport`)**: Pure-Dart `dart:ffi` HID backend using `setupapi.dll`, `hid.dll`, and `kernel32.dll` for both Wired (`PID 0x019D`) and 2.4GHz Wireless (`PID 0x0150`), plus scaffolded `windows/` Flutter desktop runner.
+- **Native macOS Desktop HID (`MacOsHidTransport` + `K743MacOsHidBridge.swift`)**: `IOHIDManager` (`IOKit.hid`) Swift bridge with USB HID entitlements (`com.apple.security.device.usb`).
+- **GitHub Actions CI/CD (`.github/workflows/build.yml`)**: Automated unit tests, WebHID build, native Windows `.exe` zip (`windows-latest`), native macOS `.app` zip (`macos-latest`), and tagged GitHub Releases.
+
 ## [0.3.0] - 2026-12-16
 
 ### Fixed
