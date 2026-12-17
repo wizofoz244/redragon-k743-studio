@@ -1,9 +1,10 @@
-/// Hardware and protocol constants for the Redragon K743SP-PRO-RGB (Fw=26 / CDevG5KB).
+/// Hardware and protocol constants for the Redragon K743SP-PRO-RGB (Wired & 2.4GHz HID).
 class K743Constants {
   K743Constants._();
 
-  static const String appVersion = '0.4.0';
-  static const String buildNumber = '5';
+  static const String appVersion = '1.0.0';
+  static const String buildNumber = '6';
+  static const int appBuildNumber = 6;
   static const String appVersionLabel = 'v$appVersion+$buildNumber';
 
   static const String modelName = 'Redragon K743-RGB-PRO';
@@ -19,20 +20,27 @@ class K743Constants {
   static const int hidUsagePrimary = 0x0002;
   static const int hidUsageSecondary = 0x0001;
 
-  // HID Report dimensions (Wired CDevG5KB: Report 0x09)
+  // HID Report dimensions (Wired USB HID: Report 0x09)
   static const int reportId = 0x09;
   static const int featureReportLength = 520; // 0x208 including Report ID
   static const int featureHeaderLength = 8;
   static const int featurePayloadMax = 512; // 0x200
   static const int inputReportLength = 8;
 
-  // HID Report dimensions (2.4GHz Wireless CDev3632: Report 0x13)
+  // HID Report dimensions (2.4GHz Wireless HID: Report 0x13)
   static const int wirelessReportId = 0x13;
   static const int wirelessReportLength = 20; // 0x14 including Report ID
   static const int wirelessChunkMax = 14; // 0x0E payload bytes per packet
 
-  // Expected 6-byte hardware password (Psd=6,0,0,0,0,52 hex in KB.ini)
-  static const List<int> expectedPassword = [0x06, 0x00, 0x00, 0x00, 0x00, 0x52];
+  // Expected 6-byte hardware identification sequence
+  static const List<int> expectedPassword = [
+    0x06,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x52,
+  ];
 
   // Magic footer bytes
   static const int magicByte0 = 0x5A;
@@ -59,7 +67,7 @@ class K743Constants {
   static const int cmdGifParam = 0x0D;
   static const int cmdReset = 0x11;
 
-  // 2.4GHz Wireless CDev3632 Command IDs (Write; Read uses cmd | 0x40, except 0x05/0x07)
+  // 2.4GHz Wireless HID Command IDs (Write; Read uses cmd | 0x40, except 0x05/0x07)
   static const int cmd3632Matrix = 0x01;
   static const int cmd3632GameRgb = 0x02;
   static const int cmd3632Macro = 0x03;
@@ -75,7 +83,8 @@ class K743Constants {
 
   // Buffer lengths
   static const int ledConfigLength = 128; // 0x80
-  static const int ledRgbTabLength = 512; // 0x200 (420 bytes RGB + zero pad + 5A A5)
+  static const int ledRgbTabLength =
+      512; // 0x200 (420 bytes RGB + zero pad + 5A A5)
   static const int ledRgbTabDataLength = 420; // 20 modes * 7 slots * 3 bytes
   static const int gameRgbLength = 378; // 3 * 126 planar R/G/B
   static const int gameRgbPlaneLength = 126; // 0x7E
@@ -83,7 +92,7 @@ class K743Constants {
   static const int matrixEntryCount = 128;
   static const int layerCount = 4;
 
-  // Brightness & speed hardware lookup tables (KB.ini)
+  // Brightness & speed hardware lookup tables
   static const List<int> brightnessHwValues = [0, 4, 8, 16, 20, 24];
   static const List<int> speedHwValues = [0, 1, 2, 3, 4];
   static const List<int> sleepMinutePresets = [0, 1, 3, 5, 10, 30, 60, 180];

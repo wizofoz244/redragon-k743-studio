@@ -8,7 +8,7 @@
 PRODUCT_NAME = redragon_k743_studio
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = dev.k743studio.redragonK743Studio
+PRODUCT_BUNDLE_IDENTIFIER = io.github.wizofoz244.k743studio
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 dev.k743studio. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 wizofoz244 and contributors. Licensed under the MIT License.

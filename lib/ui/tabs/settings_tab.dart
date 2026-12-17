@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../../protocol/k743_constants.dart';
 import '../../state/studio_controller.dart';
 
@@ -81,14 +82,16 @@ class SettingsTab extends StatelessWidget {
                       runSpacing: 8,
                       children: [
                         OutlinedButton.icon(
-                          onPressed: controller.isConnected && !controller.busy
+                          onPressed:
+                              controller.isConnected && !controller.isIoBusy
                               ? controller.readAllFromDevice
                               : null,
                           icon: const Icon(Icons.download),
                           label: const Text('Read Config'),
                         ),
                         FilledButton.icon(
-                          onPressed: controller.isConnected && !controller.busy
+                          onPressed:
+                              controller.isConnected && !controller.isIoBusy
                               ? controller.applyLedConfig
                               : null,
                           icon: const Icon(Icons.save),
@@ -131,10 +134,10 @@ class SettingsTab extends StatelessWidget {
                     ),
                     _kv('Model', K743Constants.modelName),
                     _kv(
-                      'Firmware Engine',
+                      'Protocol',
                       controller.isWireless24g
-                          ? 'CDev3632 (2.4GHz · Report 0x13)'
-                          : 'CDevG5KB (Fw=${K743Constants.firmwareId} · Report 0x09)',
+                          ? '2.4GHz Wireless HID (Report 0x13)'
+                          : 'Wired USB HID (Report 0x09)',
                     ),
                     _kv(
                       'USB VID / PID',
@@ -145,8 +148,8 @@ class SettingsTab extends StatelessWidget {
                       controller.passwordVerified == null
                           ? 'Not Checked'
                           : (controller.passwordVerified!
-                              ? 'Verified (06 00 00 00 00 52)'
-                              : 'Mismatch'),
+                                ? 'Verified (06 00 00 00 00 52)'
+                                : 'Mismatch'),
                     ),
                     const Divider(height: 26),
                     const Text(
@@ -159,11 +162,66 @@ class SettingsTab extends StatelessWidget {
                         backgroundColor: const Color(0xFFB71C1C),
                         foregroundColor: Colors.white,
                       ),
-                      onPressed: controller.isConnected && !controller.busy
+                      onPressed: controller.isConnected && !controller.isIoBusy
                           ? () => _confirmFactoryReset(context)
                           : null,
                       icon: const Icon(Icons.restart_alt),
-                      label: const Text('Factory Reset Keyboard (cmd 0x11)'),
+                      label: Text(
+                        controller.isWireless24g
+                            ? 'Factory Reset Keyboard (cmd 0x06)'
+                            : 'Factory Reset Keyboard (cmd 0x11)',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 460,
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.gavel_outlined, color: Color(0xFF4DD0E1)),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'About, Disclaimer & Open-Source Licenses',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Redragon K743 Studio is an unofficial, independent open-source utility licensed under the MIT License. '
+                      'It is not affiliated with, endorsed by, or supported by Redragon; "Redragon" and product names are trademarks of their respective owners.',
+                      style: TextStyle(fontSize: 12.5, color: Colors.white70),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Hardware Safety Notice: Use at your own risk. Writing HID configuration, keymaps, lighting, or TFT assets directly to onboard flash may cause unintended device behavior.',
+                      style: TextStyle(fontSize: 12.5, color: Colors.white70),
+                    ),
+                    const SizedBox(height: 14),
+                    OutlinedButton.icon(
+                      key: const ValueKey('open_source_licenses_button'),
+                      onPressed: () => showLicensePage(
+                        context: context,
+                        applicationName: 'Redragon K743 Studio',
+                        applicationVersion: K743Constants.appVersionLabel,
+                        applicationLegalese: 'Unofficial open-source utility (MIT License). Not affiliated with or endorsed by Redragon.',
+                      ),
+                      icon: const Icon(Icons.description_outlined),
+                      label: const Text('Open-Source Licenses'),
                     ),
                   ],
                 ),
@@ -199,12 +257,13 @@ class SettingsTab extends StatelessWidget {
   }
 
   Future<void> _confirmFactoryReset(BuildContext context) async {
+    final cmdLabel = controller.isWireless24g ? 'cmd 0x06' : 'cmd 0x11';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Factory Reset Keyboard?'),
-        content: const Text(
-          'This sends cmd 0x11 to reset all onboard profiles, LED modes, and keymaps on your K743SP-PRO-RGB.',
+        content: Text(
+          'This sends $cmdLabel to reset all onboard profiles, LED modes, and keymaps on your K743SP-PRO-RGB.',
         ),
         actions: [
           TextButton(

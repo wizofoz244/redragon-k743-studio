@@ -82,8 +82,11 @@ void main() {
           perKeyColors: {0: 0x00FF00},
         );
         expect(frame.length, 84, reason: 'mode ${m.name} key count');
-        expect(frame.values.any((c) => c != 0), isTrue,
-            reason: 'mode ${m.name} should light keys');
+        expect(
+          frame.values.any((c) => c != 0),
+          isTrue,
+          reason: 'mode ${m.name} should light keys',
+        );
       }
     });
 
@@ -98,10 +101,16 @@ void main() {
           timeSeconds: 1.5,
         );
         expect(f0.length, 84, reason: '${p.id} key count');
-        expect(f0.values.any((c) => c != 0), isTrue,
-            reason: '${p.id} should light keys');
-        expect(f0, isNot(equals(f1)),
-            reason: '${p.id} should animate over time');
+        expect(
+          f0.values.any((c) => c != 0),
+          isTrue,
+          reason: '${p.id} should light keys',
+        );
+        expect(
+          f0,
+          isNot(equals(f1)),
+          reason: '${p.id} should animate over time',
+        );
       }
     });
 

@@ -1,11 +1,11 @@
 {
-    "name": "redragon_k743_studio",
-    "short_name": "redragon_k743_studio",
+    "name": "Redragon K743 Studio",
+    "short_name": "K743 Studio",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#0D1117",
+    "theme_color": "#E53935",
+    "description": "Unofficial open-source WebHID customization studio for the Redragon K743SP-PRO-RGB keyboard.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

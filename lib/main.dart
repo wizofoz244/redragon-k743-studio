@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+
 import 'protocol/k743_constants.dart';
 import 'state/studio_controller.dart';
 import 'ui/tabs/keymap_tab.dart';
@@ -85,7 +86,9 @@ class _StudioShellState extends State<StudioShell> {
       listenable: widget.controller,
       builder: (context, _) {
         final c = widget.controller;
-        final wide = MediaQuery.sizeOf(context).width >= 820;
+        final width = MediaQuery.sizeOf(context).width;
+        final wide = width >= 820;
+        final compact = width < 560;
 
         final pages = [
           ScreenStudioTab(controller: c),
@@ -127,29 +130,31 @@ class _StudioShellState extends State<StudioShell> {
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
                 ),
                 const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(5),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.16),
+                if (!compact) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.16),
+                      ),
+                    ),
+                    child: const Text(
+                      K743Constants.appVersionLabel,
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11,
+                        color: Colors.white70,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                  child: const Text(
-                    K743Constants.appVersionLabel,
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 11,
-                      color: Colors.white70,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
+                  const SizedBox(width: 12),
+                ],
                 Flexible(child: _ConnectionChip(controller: c)),
               ],
             ),
@@ -157,34 +162,57 @@ class _StudioShellState extends State<StudioShell> {
               if (c.isConnected) ...[
                 IconButton(
                   tooltip: 'Sync Clock Now',
-                  onPressed: c.busy ? null : c.syncClockNow,
+                  onPressed: c.isIoBusy ? null : c.syncClockNow,
                   icon: const Icon(Icons.schedule),
                 ),
                 IconButton(
                   tooltip: 'Read from Keyboard',
-                  onPressed: c.busy ? null : c.readAllFromDevice,
+                  onPressed: c.isIoBusy ? null : c.readAllFromDevice,
                   icon: const Icon(Icons.refresh),
                 ),
-                TextButton.icon(
-                  onPressed: c.busy ? null : () => c.disconnect(),
-                  icon: const Icon(Icons.link_off),
-                  label: const Text('Disconnect'),
-                ),
-              ] else ...[
-                TextButton.icon(
-                  onPressed: c.busy ? null : c.connectSimulator,
-                  icon: const Icon(Icons.developer_board),
-                  label: const Text('Simulator Mode'),
-                ),
-                const SizedBox(width: 6),
-                Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: FilledButton.icon(
-                    onPressed: c.busy ? null : c.connectWebHid,
-                    icon: const Icon(Icons.usb),
-                    label: const Text('Connect Keyboard'),
+                if (compact)
+                  IconButton(
+                    tooltip: 'Disconnect',
+                    onPressed: c.busy ? null : () => c.disconnect(),
+                    icon: const Icon(Icons.link_off),
+                  )
+                else
+                  TextButton.icon(
+                    onPressed: c.busy ? null : () => c.disconnect(),
+                    icon: const Icon(Icons.link_off),
+                    label: const Text('Disconnect'),
                   ),
-                ),
+              ] else ...[
+                if (compact) ...[
+                  IconButton(
+                    tooltip: 'Simulator Mode',
+                    onPressed: c.isIoBusy ? null : c.connectSimulator,
+                    icon: const Icon(Icons.developer_board),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: IconButton.filled(
+                      tooltip: 'Connect Keyboard',
+                      onPressed: c.isIoBusy ? null : c.connectHardware,
+                      icon: const Icon(Icons.usb),
+                    ),
+                  ),
+                ] else ...[
+                  TextButton.icon(
+                    onPressed: c.isIoBusy ? null : c.connectSimulator,
+                    icon: const Icon(Icons.developer_board),
+                    label: const Text('Simulator Mode'),
+                  ),
+                  const SizedBox(width: 6),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: FilledButton.icon(
+                      onPressed: c.isIoBusy ? null : c.connectHardware,
+                      icon: const Icon(Icons.usb),
+                      label: const Text('Connect Keyboard'),
+                    ),
+                  ),
+                ],
               ],
             ],
           ),
@@ -195,6 +223,7 @@ class _StudioShellState extends State<StudioShell> {
                 _BannerStrip(
                   isError: c.errorMessage != null,
                   message: c.errorMessage ?? c.statusMessage!,
+                  onDismiss: c.dismissMessages,
                 ),
               Expanded(
                 child: Row(
@@ -285,17 +314,15 @@ class _ConnectionChip extends StatelessWidget {
     final color = !connected
         ? Colors.white54
         : (sim
-            ? Colors.amber
-            : (controller.isWireless24g
-                ? const Color(0xFF26C6DA)
-                : const Color(0xFF00E676)));
+              ? Colors.amber
+              : (controller.isWireless24g
+                    ? const Color(0xFF26C6DA)
+                    : const Color(0xFF00E676)));
     final text = !connected
         ? 'Disconnected'
         : (sim
-            ? 'Simulator'
-            : (controller.isWireless24g
-                ? '2.4G Wireless'
-                : 'USB-C Wired'));
+              ? 'Simulator'
+              : (controller.isWireless24g ? '2.4G Wireless' : 'USB-C Wired'));
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -313,12 +340,16 @@ class _ConnectionChip extends StatelessWidget {
             decoration: BoxDecoration(color: color, shape: BoxShape.circle),
           ),
           const SizedBox(width: 6),
-          Text(
-            text,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: color,
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
             ),
           ),
         ],
@@ -328,9 +359,14 @@ class _ConnectionChip extends StatelessWidget {
 }
 
 class _BannerStrip extends StatelessWidget {
-  const _BannerStrip({required this.isError, required this.message});
+  const _BannerStrip({
+    required this.isError,
+    required this.message,
+    required this.onDismiss,
+  });
   final bool isError;
   final String message;
+  final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -339,7 +375,7 @@ class _BannerStrip extends StatelessWidget {
     return Container(
       width: double.infinity,
       color: bg,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: Row(
         children: [
           Icon(
@@ -355,6 +391,15 @@ class _BannerStrip extends StatelessWidget {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
+          ),
+          IconButton(
+            key: const ValueKey('banner_dismiss_button'),
+            tooltip: 'Dismiss',
+            onPressed: onDismiss,
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            icon: Icon(Icons.close, size: 16, color: fg),
           ),
         ],
       ),

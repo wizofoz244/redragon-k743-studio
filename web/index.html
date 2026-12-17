@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <!--
     If you are serving your web app in a path other than the root, change the
@@ -18,64 +18,26 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob: https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' data: blob: https://www.gstatic.com https://fonts.gstatic.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none';">
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
-  <meta name="description" content="Redragon K743SP-PRO-RGB WebHID Customization Studio">
-
-  <!--
-    Uncomment the tag below to lay the app out underneath the parts of the
-    screen that the device obstructs, such as a display cutout, the rounded
-    corners of the screen, or a home indicator.
-
-    Without it, the browser keeps the app clear of them, and `SafeArea` and
-    `MediaQuery.paddingOf` report no padding. With it, the app covers the whole
-    screen, and it is up to the app to keep its own content out of the way,
-    which is what `SafeArea` is for.
-  -->
-  <!-- <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"> -->
+  <meta name="description" content="Unofficial open-source WebHID customization studio for the Redragon K743SP-PRO-RGB keyboard">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="redragon_k743_studio">
+  <meta name="apple-mobile-web-app-title" content="Redragon K743 Studio">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>Redragon K743 Studio</title>
+  <title>Redragon K743 Studio (Unofficial)</title>
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
-
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
-  <script>
-    (async function () {
-      if (!('serviceWorker' in navigator)) return;
-      var hadController = !!navigator.serviceWorker.controller;
-      var regs = await navigator.serviceWorker.getRegistrations();
-      var unregistered = false;
-      for (var i = 0; i < regs.length; i++) {
-        if (await regs[i].unregister()) unregistered = true;
-      }
-      if ('caches' in window) {
-        var keys = await caches.keys();
-        for (var j = 0; j < keys.length; j++) {
-          await caches.delete(keys[j]);
-        }
-      }
-      if ((hadController || unregistered) && !sessionStorage.getItem('k743_sw_cleared')) {
-        sessionStorage.setItem('k743_sw_cleared', '1');
-        location.reload();
-      }
-    })();
-  </script>
+  <script src="sw_cleanup.js"></script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

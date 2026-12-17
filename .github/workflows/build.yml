@@ -9,45 +9,62 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: dart analyze
+      - run: dart format --output=none --set-exit-if-changed lib/ test/
+      - run: dart analyze --fatal-infos
       - run: flutter test
 
   build_web:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter build web --release --base-href /redragon-k743-studio/
-      - uses: actions/upload-artifact@v4
+      - run: flutter build web --release --pwa-strategy=none
+      - name: Package Web zip
+        run: |
+          mkdir -p dist
+          STAGE="$(mktemp -d)"
+          trap 'rm -rf "$STAGE"' EXIT
+          cp -R build/web "$STAGE/redragon-k743-studio-web"
+          rm -f "$STAGE/redragon-k743-studio-web/flutter.js.map" "$STAGE/redragon-k743-studio-web/.last_build_id"
+          (cd "$STAGE" && zip -rq "$GITHUB_WORKSPACE/dist/redragon-k743-studio-web.zip" redragon-k743-studio-web)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: redragon-k743-studio-web
           path: build/web
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: redragon-k743-studio-web-zip
+          path: dist/redragon-k743-studio-web.zip
 
   build_windows:
     needs: test
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           cache: true
@@ -58,7 +75,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath dist/redragon-k743-studio-windows-desktop.zip -Force
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: redragon-k743-studio-windows-desktop
           path: dist/redragon-k743-studio-windows-desktop.zip
@@ -67,8 +84,10 @@ jobs:
     needs: test
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           cache: true
@@ -78,7 +97,7 @@ jobs:
         run: |
           mkdir -p dist
           ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/redragon_k743_studio.app dist/redragon-k743-studio-macos-desktop.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: redragon-k743-studio-macos-desktop
           path: dist/redragon-k743-studio-macos-desktop.zip
@@ -87,12 +106,44 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build_web, build_windows, build_macos]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Verify tag matches pubspec.yaml version
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          PUBSPEC_VER="$(awk '/^version:/{print $2}' pubspec.yaml | cut -d+ -f1)"
+          EXPECTED_TAG="v${PUBSPEC_VER}"
+          if [[ "$TAG_NAME" != "$EXPECTED_TAG" ]]; then
+            echo "Tag mismatch: git tag is '${TAG_NAME}', expected '${EXPECTED_TAG}' from pubspec.yaml." >&2
+            exit 1
+          fi
+          echo "Verified release tag ${TAG_NAME} matches pubspec.yaml (${PUBSPEC_VER})."
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: artifacts
-      - uses: softprops/action-gh-release@v2
+      - name: Prepare versioned release assets and SHA256SUMS.txt
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          mkdir -p release-assets
+          cp artifacts/redragon-k743-studio-windows-desktop/redragon-k743-studio-windows-desktop.zip \
+            "release-assets/redragon-k743-studio-${TAG_NAME}-windows-x64.zip"
+          cp artifacts/redragon-k743-studio-macos-desktop/redragon-k743-studio-macos-desktop.zip \
+            "release-assets/redragon-k743-studio-${TAG_NAME}-macos.zip"
+          cp artifacts/redragon-k743-studio-web-zip/redragon-k743-studio-web.zip \
+            "release-assets/redragon-k743-studio-${TAG_NAME}-web.zip"
+          (
+            cd release-assets
+            sha256sum *.zip > SHA256SUMS.txt
+          )
+          cat release-assets/SHA256SUMS.txt
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: |
-            artifacts/redragon-k743-studio-windows-desktop/redragon-k743-studio-windows-desktop.zip
-            artifacts/redragon-k743-studio-macos-desktop/redragon-k743-studio-macos-desktop.zip
+            release-assets/*.zip
+            release-assets/SHA256SUMS.txt

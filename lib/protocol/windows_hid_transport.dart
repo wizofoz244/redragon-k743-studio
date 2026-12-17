@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
+
 import 'package:flutter/foundation.dart';
+
 import 'hid_packet_log.dart';
 import 'k743_constants.dart';
 import 'k743_transport.dart';
@@ -15,7 +17,12 @@ const int _genericWrite = 0x40000000;
 const int _fileShareRead = 0x00000001;
 const int _fileShareWrite = 0x00000002;
 const int _openExisting = 3;
+const int _fileFlagOverlapped = 0x40000000;
 const int _invalidHandleValue = -1;
+const int _errorIoPending = 997;
+const int _waitObject0 = 0;
+const int _infinite = 0xFFFFFFFF;
+const int _maxDeviceDetailBytes = 65536;
 
 final class _Guid extends Struct {
   @Uint32()
@@ -84,6 +91,19 @@ final class _SpDeviceInterfaceData extends Struct {
   external int reserved;
 }
 
+final class _Overlapped extends Struct {
+  @IntPtr()
+  external int internal;
+  @IntPtr()
+  external int internalHigh;
+  @Uint32()
+  external int offset;
+  @Uint32()
+  external int offsetHigh;
+  @IntPtr()
+  external int hEvent;
+}
+
 /// Native Windows HID transport using `dart:ffi` (`setupapi.dll`, `hid.dll`, `kernel32.dll`).
 class WindowsFfiHidTransport implements K743Transport {
   WindowsFfiHidTransport({this.onUnexpectedDisconnect});
@@ -91,21 +111,27 @@ class WindowsFfiHidTransport implements K743Transport {
   final VoidCallback? onUnexpectedDisconnect;
 
   final _inputController = StreamController<Uint8List>.broadcast();
+  final HidPacketLogBuffer _logBuffer = HidPacketLogBuffer();
   @override
   final ValueNotifier<List<HidPacketLogEntry>> logs = ValueNotifier(const []);
 
   int _handle = _invalidHandleValue;
+  int _cancelEventHandle = 0;
   int _productId = K743Constants.wiredProductId;
   String _deviceName = K743Constants.modelName;
   int _outputReportByteLength = K743Constants.wirelessReportLength;
   int _featureReportByteLength = K743Constants.featureReportLength;
+  bool _disposed = false;
 
   Isolate? _readIsolate;
   ReceivePort? _readPort;
   StreamSubscription<dynamic>? _readSub;
+  ReceivePort? _exitPort;
+  StreamSubscription<dynamic>? _exitSub;
+  Completer<void>? _readExitCompleter;
 
   @override
-  bool get isConnected => _handle != _invalidHandleValue;
+  bool get isConnected => !_disposed && _handle != _invalidHandleValue;
 
   @override
   bool get isSimulator => false;
@@ -127,20 +153,25 @@ class WindowsFfiHidTransport implements K743Transport {
     if (!Platform.isWindows) {
       throw UnsupportedError('WindowsFfiHidTransport only runs on Windows.');
     }
+    if (_disposed) {
+      throw StateError('HID transport has been disposed.');
+    }
     if (isConnected) return;
 
     final match = _findMatchingDevice();
     if (match == null) {
       throw StateError(
         'No Redragon K743 (VID 0x258A, PID 0x019D or 0x0150, UsagePage 0xFF02) HID interface found. '
-        'Ensure the keyboard or 2.4GHz dongle is plugged in and close the official Redragon software.',
+        'Ensure the keyboard or 2.4GHz dongle is plugged in and close any other keyboard utility.',
       );
     }
 
     final handle = _openHandle(match.path);
     if (handle == _invalidHandleValue) {
       throw StateError(
-        'Failed to open HID device handle (${match.path}). Close any other keyboard utility and retry.',
+        'Failed to open K743 HID device handle '
+        '(PID 0x${match.productId.toRadixString(16).toUpperCase()}). '
+        'Close any other keyboard utility and retry.',
       );
     }
 
@@ -152,53 +183,100 @@ class WindowsFfiHidTransport implements K743Transport {
     _outputReportByteLength = match.outputLen;
     _featureReportByteLength = match.featureLen;
 
-    await _startReadIsolate(match.path, match.inputLen);
-    _log(
+    try {
+      await _startReadIsolate(match.path, match.inputLen);
+    } catch (_) {
+      await disconnect();
+      rethrow;
+    }
+
+    if (_disposed) {
+      await disconnect();
+      return;
+    }
+
+    _record(
       HidPacketDirection.rx,
       HidPacketKind.info,
       0,
+      Uint8List(0),
       'Connected (${isWireless24g ? "2.4GHz Wireless" : "Wired"}): $_deviceName '
       '(VID=0x258A, PID=0x${_productId.toRadixString(16).toUpperCase()})',
     );
   }
 
   Future<void> _startReadIsolate(String path, int inputLen) async {
+    final cancelEvent = _createEventW(nullptr, 1, 0, nullptr);
+    if (cancelEvent == 0) {
+      throw StateError('CreateEventW failed for HID reader cancellation.');
+    }
+    _cancelEventHandle = cancelEvent;
+
     final port = ReceivePort();
     _readPort = port;
     _readSub = port.listen((msg) {
+      if (_disposed) return;
       if (msg is Uint8List) {
         if (msg.isNotEmpty) {
           final reportId = msg[0];
           if (reportId == K743Constants.wirelessReportId && msg.length >= 5) {
-            _log(
+            _record(
               HidPacketDirection.rx,
               HidPacketKind.input,
               reportId,
-              '2.4G IN cmd=0x${msg[1].toRadixString(16)} pkt=${msg[3]}',
-              bytes: msg,
+              msg,
+              '2.4G IN cmd=0x${msg[1].toRadixString(16).toUpperCase()} pkt=${msg[3]}',
+            );
+          } else if (reportId == K743Constants.reportId && msg.length >= 5) {
+            _record(
+              HidPacketDirection.rx,
+              HidPacketKind.input,
+              reportId,
+              msg,
+              'IN cmd=0x${msg[1].toRadixString(16).toUpperCase()} chk=${msg[4]}',
             );
           } else {
-            _log(
+            _record(
               HidPacketDirection.rx,
               HidPacketKind.input,
               reportId,
-              'IN report=0x${reportId.toRadixString(16)} (${msg.length}B)',
-              bytes: msg,
+              msg,
+              'IN report=0x${reportId.toRadixString(16).toUpperCase()} (${msg.length}B)',
             );
           }
-          _inputController.add(msg);
+          if (!_inputController.isClosed) {
+            _inputController.add(msg);
+          }
         }
       } else if (msg == 'DISCONNECTED') {
         if (isConnected) {
-          disconnect();
+          _record(
+            HidPacketDirection.rx,
+            HidPacketKind.info,
+            0,
+            Uint8List(0),
+            'USB HID device disconnected',
+          );
+          unawaited(disconnect().catchError((Object _) {}));
           onUnexpectedDisconnect?.call();
         }
       }
     });
 
+    final exitPort = ReceivePort();
+    final exitCompleter = Completer<void>();
+    _exitPort = exitPort;
+    _readExitCompleter = exitCompleter;
+    _exitSub = exitPort.listen((_) {
+      if (!exitCompleter.isCompleted) {
+        exitCompleter.complete();
+      }
+    });
+
     _readIsolate = await Isolate.spawn(
       _win32ReadLoop,
-      _ReadIsolateArgs(port.sendPort, path, inputLen),
+      _ReadIsolateArgs(port.sendPort, path, inputLen, cancelEvent),
+      onExit: exitPort.sendPort,
       debugName: 'K743Win32HidReader',
     );
   }
@@ -211,8 +289,9 @@ class WindowsFfiHidTransport implements K743Transport {
     final len = _featureReportByteLength > 0
         ? _featureReportByteLength
         : K743Constants.featureReportLength;
-    final ptr = _alloc(len);
+    Pointer<Uint8> ptr = nullptr;
     try {
+      ptr = _alloc(len);
       final view = ptr.asTypedList(len);
       view.fillRange(0, len, 0);
       final copyLen = fullReport520.length.clamp(0, len);
@@ -220,14 +299,16 @@ class WindowsFfiHidTransport implements K743Transport {
         view[i] = fullReport520[i];
       }
       view[0] = reportId & 0xFF;
-      _log(
+      final pktLen = copyLen > 7 ? (view[6] | (view[7] << 8)) : copyLen;
+      final logEnd = (8 + pktLen).clamp(8, len);
+      _record(
         HidPacketDirection.tx,
         HidPacketKind.feature,
         reportId,
-        'TX cmd=0x${(copyLen > 1 ? view[1] : 0).toRadixString(16)} '
+        Uint8List.fromList(view.sublist(0, logEnd)),
+        'TX cmd=0x${(copyLen > 1 ? view[1] : 0).toRadixString(16).toUpperCase()} '
         'sub=${copyLen > 2 ? view[2] : 0} '
-        'len=${copyLen > 7 ? (view[6] | (view[7] << 8)) : copyLen}',
-        bytes: Uint8List.fromList(view.take(14).toList()),
+        'len=$pktLen',
       );
       final ok = _hidDSetFeature(_handle, ptr, len);
       if (ok == 0) {
@@ -246,8 +327,9 @@ class WindowsFfiHidTransport implements K743Transport {
     final len = _featureReportByteLength > 0
         ? _featureReportByteLength
         : K743Constants.featureReportLength;
-    final ptr = _alloc(len);
+    Pointer<Uint8> ptr = nullptr;
     try {
+      ptr = _alloc(len);
       final view = ptr.asTypedList(len);
       view.fillRange(0, len, 0);
       view[0] = reportId & 0xFF;
@@ -256,13 +338,15 @@ class WindowsFfiHidTransport implements K743Transport {
         throw StateError('HidD_GetFeature failed.');
       }
       final full = Uint8List.fromList(view);
-      _log(
+      final cmdByte = full.length >= 2 ? full[1] : 0;
+      final pktLen = full.length > 7 ? (full[6] | (full[7] << 8)) : full.length;
+      final logEnd = (8 + pktLen).clamp(0, full.length);
+      _record(
         HidPacketDirection.rx,
         HidPacketKind.feature,
         reportId,
-        'RX cmd=0x${full[1].toRadixString(16)} '
-        'len=${full.length > 7 ? (full[6] | (full[7] << 8)) : full.length}',
-        bytes: Uint8List.fromList(full.take(14).toList()),
+        full.sublist(0, logEnd),
+        'RX cmd=0x${cmdByte.toRadixString(16).toUpperCase()} len=$pktLen',
       );
       return full;
     } finally {
@@ -278,9 +362,11 @@ class WindowsFfiHidTransport implements K743Transport {
     final len = _outputReportByteLength > 0
         ? _outputReportByteLength
         : K743Constants.wirelessReportLength;
-    final ptr = _alloc(len);
-    final writtenPtr = _alloc(4).cast<Uint32>();
+    Pointer<Uint8> ptr = nullptr;
+    Pointer<Uint32> writtenPtr = nullptr;
     try {
+      ptr = _alloc(len);
+      writtenPtr = _alloc(4).cast<Uint32>();
       final view = ptr.asTypedList(len);
       view.fillRange(0, len, 0);
       final copyLen = fullReport.length.clamp(0, len);
@@ -289,20 +375,20 @@ class WindowsFfiHidTransport implements K743Transport {
       }
       view[0] = reportId & 0xFF;
       if (reportId == K743Constants.wirelessReportId && copyLen >= 5) {
-        _log(
+        _record(
           HidPacketDirection.tx,
           HidPacketKind.output,
           reportId,
-          '2.4G TX cmd=0x${view[1].toRadixString(16)} pkt=${view[3]}/${view[2]}',
-          bytes: Uint8List.fromList(view.take(20).toList()),
+          Uint8List.fromList(view.sublist(0, len.clamp(0, 20))),
+          '2.4G TX cmd=0x${view[1].toRadixString(16).toUpperCase()} pkt=${view[3]}/${view[2]}',
         );
       } else {
-        _log(
+        _record(
           HidPacketDirection.tx,
           HidPacketKind.output,
           reportId,
-          'OUT report=0x${reportId.toRadixString(16)} ($copyLen B)',
-          bytes: Uint8List.fromList(view.take(20).toList()),
+          Uint8List.fromList(view.sublist(0, len.clamp(0, 20))),
+          'OUT report=0x${reportId.toRadixString(16).toUpperCase()} ($copyLen B)',
         );
       }
       final ok = _writeFile(_handle, ptr, len, writtenPtr, nullptr);
@@ -310,95 +396,236 @@ class WindowsFfiHidTransport implements K743Transport {
         throw StateError('WriteFile HID output report failed.');
       }
     } finally {
-      _free(ptr);
       _free(writtenPtr.cast<Uint8>());
+      _free(ptr);
     }
   }
 
   @override
   Future<void> disconnect() async {
+    final isolate = _readIsolate;
+    final cancelEvent = _cancelEventHandle;
+    final exitCompleter = _readExitCompleter;
+    final readPort = _readPort;
+    final exitPort = _exitPort;
+    final handle = _handle;
+
+    _readIsolate = null;
+    _cancelEventHandle = 0;
+    _readExitCompleter = null;
+    _readPort = null;
+    _exitPort = null;
+    _handle = _invalidHandleValue;
+
+    if (cancelEvent != 0) {
+      _setEvent(cancelEvent);
+    }
+
+    if (exitCompleter != null && isolate != null) {
+      await exitCompleter.future.timeout(
+        const Duration(seconds: 2),
+        onTimeout: () {
+          isolate.kill(priority: Isolate.immediate);
+        },
+      );
+    } else if (isolate != null) {
+      isolate.kill(priority: Isolate.immediate);
+    }
+
     await _readSub?.cancel();
     _readSub = null;
-    _readPort?.close();
-    _readPort = null;
-    _readIsolate?.kill(priority: Isolate.immediate);
-    _readIsolate = null;
+    readPort?.close();
+    await _exitSub?.cancel();
+    _exitSub = null;
+    exitPort?.close();
 
-    if (_handle != _invalidHandleValue) {
-      _closeHandle(_handle);
-      _handle = _invalidHandleValue;
+    if (cancelEvent != 0) {
+      _closeHandle(cancelEvent);
+    }
+    if (handle != _invalidHandleValue) {
+      _closeHandle(handle);
     }
   }
 
   @override
   void clearLogs() {
-    logs.value = const [];
+    _logBuffer.clear();
+    if (!_disposed) {
+      logs.value = const [];
+    }
   }
 
   @override
   void dispose() {
-    disconnect();
-    _inputController.close();
+    if (_disposed) return;
+    _disposed = true;
+    unawaited(disconnect().catchError((Object _) {}));
+    if (!_inputController.isClosed) {
+      unawaited(_inputController.close());
+    }
     logs.dispose();
   }
 
-  void _log(
+  void _record(
     HidPacketDirection dir,
     HidPacketKind kind,
     int reportId,
-    String summary, {
-    Uint8List? bytes,
-  }) {
-    final next = List<HidPacketLogEntry>.from(logs.value);
-    next.insert(
-      0,
+    Uint8List bytes,
+    String summary,
+  ) {
+    if (_disposed) return;
+    _logBuffer.add(
       HidPacketLogEntry(
         timestamp: DateTime.now(),
         direction: dir,
         kind: kind,
         reportId: reportId,
+        bytes: Uint8List.fromList(bytes),
         summary: summary,
-        bytes: bytes ?? Uint8List(0),
       ),
     );
-    if (next.length > 250) next.removeRange(250, next.length);
-    logs.value = next;
+    logs.value = _logBuffer.entries;
   }
 }
 
 class _ReadIsolateArgs {
-  const _ReadIsolateArgs(this.sendPort, this.devicePath, this.inputLen);
+  const _ReadIsolateArgs(
+    this.sendPort,
+    this.devicePath,
+    this.inputLen,
+    this.cancelEventHandle,
+  );
   final SendPort sendPort;
   final String devicePath;
   final int inputLen;
+  final int cancelEventHandle;
 }
 
 void _win32ReadLoop(_ReadIsolateArgs args) {
-  final handle = _openHandle(args.devicePath);
-  if (handle == _invalidHandleValue) {
-    args.sendPort.send('DISCONNECTED');
-    return;
-  }
-  final len = args.inputLen > 0 ? args.inputLen : 64;
-  final buf = _alloc(len);
-  final bytesReadPtr = _alloc(4).cast<Uint32>();
+  var handle = _invalidHandleValue;
+  var readEvent = 0;
+  Pointer<Uint8> buf = nullptr;
+  Pointer<Uint32> bytesReadPtr = nullptr;
+  Pointer<_Overlapped> overlappedPtr = nullptr;
+  Pointer<IntPtr> waitHandlesPtr = nullptr;
+
   try {
-    while (true) {
-      bytesReadPtr.value = 0;
-      final ok = _readFile(handle, buf, len, bytesReadPtr, nullptr);
-      if (ok == 0) {
+    handle = _openHandle(args.devicePath, overlapped: true);
+    if (handle == _invalidHandleValue) {
+      if (_waitForSingleObject(args.cancelEventHandle, 0) != _waitObject0) {
         args.sendPort.send('DISCONNECTED');
+      }
+      return;
+    }
+
+    readEvent = _createEventW(nullptr, 1, 0, nullptr);
+    if (readEvent == 0) {
+      if (_waitForSingleObject(args.cancelEventHandle, 0) != _waitObject0) {
+        args.sendPort.send('DISCONNECTED');
+      }
+      return;
+    }
+
+    final len = args.inputLen > 0 ? args.inputLen : 64;
+    buf = _alloc(len);
+    bytesReadPtr = _alloc(4).cast<Uint32>();
+    overlappedPtr = _alloc(sizeOf<_Overlapped>()).cast<_Overlapped>();
+    waitHandlesPtr = _alloc(sizeOf<IntPtr>() * 2).cast<IntPtr>();
+    waitHandlesPtr[0] = readEvent;
+    waitHandlesPtr[1] = args.cancelEventHandle;
+
+    while (true) {
+      if (_waitForSingleObject(args.cancelEventHandle, 0) == _waitObject0) {
         break;
       }
-      final readCount = bytesReadPtr.value;
+
+      _resetEvent(readEvent);
+      overlappedPtr.ref.internal = 0;
+      overlappedPtr.ref.internalHigh = 0;
+      overlappedPtr.ref.offset = 0;
+      overlappedPtr.ref.offsetHigh = 0;
+      overlappedPtr.ref.hEvent = readEvent;
+      bytesReadPtr.value = 0;
+
+      final ok = _readFile(
+        handle,
+        buf,
+        len,
+        bytesReadPtr,
+        overlappedPtr.cast<Void>(),
+      );
+      if (ok == 0) {
+        final err = _getLastError();
+        if (err == _errorIoPending) {
+          final waitRes = _waitForMultipleObjects(
+            2,
+            waitHandlesPtr,
+            0,
+            _infinite,
+          );
+          if (waitRes == _waitObject0) {
+            final gorOk = _getOverlappedResult(
+              handle,
+              overlappedPtr.cast<Void>(),
+              bytesReadPtr,
+              0,
+            );
+            if (gorOk == 0) {
+              if (_waitForSingleObject(args.cancelEventHandle, 0) !=
+                  _waitObject0) {
+                args.sendPort.send('DISCONNECTED');
+              }
+              break;
+            }
+          } else if (waitRes == _waitObject0 + 1) {
+            // Cancel requested: cancel pending I/O and wait for kernel completion
+            // before freeing OVERLAPPED and read buffer.
+            _cancelIoEx(handle, overlappedPtr.cast<Void>());
+            _getOverlappedResult(
+              handle,
+              overlappedPtr.cast<Void>(),
+              bytesReadPtr,
+              1,
+            );
+            break;
+          } else {
+            _cancelIoEx(handle, overlappedPtr.cast<Void>());
+            _getOverlappedResult(
+              handle,
+              overlappedPtr.cast<Void>(),
+              bytesReadPtr,
+              1,
+            );
+            if (_waitForSingleObject(args.cancelEventHandle, 0) !=
+                _waitObject0) {
+              args.sendPort.send('DISCONNECTED');
+            }
+            break;
+          }
+        } else {
+          if (_waitForSingleObject(args.cancelEventHandle, 0) != _waitObject0) {
+            args.sendPort.send('DISCONNECTED');
+          }
+          break;
+        }
+      }
+
+      final readCount = bytesReadPtr.value.clamp(0, len);
       if (readCount > 0) {
         args.sendPort.send(Uint8List.fromList(buf.asTypedList(readCount)));
       }
     }
   } finally {
-    _free(buf);
+    _free(waitHandlesPtr.cast<Uint8>());
+    _free(overlappedPtr.cast<Uint8>());
     _free(bytesReadPtr.cast<Uint8>());
-    _closeHandle(handle);
+    _free(buf);
+    if (readEvent != 0) {
+      _closeHandle(readEvent);
+    }
+    if (handle != _invalidHandleValue) {
+      _closeHandle(handle);
+    }
   }
 }
 
@@ -423,26 +650,33 @@ class _WinHidDeviceMatch {
 }
 
 _WinHidDeviceMatch? _findMatchingDevice() {
-  final guidPtr = _alloc(sizeOf<_Guid>()).cast<_Guid>();
-  _hidDGetHidGuid(guidPtr);
-
-  final devInfo = _setupDiGetClassDevsW(
-    guidPtr,
-    nullptr,
-    nullptr,
-    _digcfPresent | _digcfDeviceInterface,
-  );
-  if (devInfo == _invalidHandleValue) {
-    _free(guidPtr.cast<Uint8>());
-    return null;
-  }
-
-  final ifaceData =
-      _alloc(sizeOf<_SpDeviceInterfaceData>()).cast<_SpDeviceInterfaceData>();
-  final reqSizePtr = _alloc(4).cast<Uint32>();
+  Pointer<_Guid> guidPtr = nullptr;
+  Pointer<_SpDeviceInterfaceData> ifaceData = nullptr;
+  Pointer<Uint32> reqSizePtr = nullptr;
+  var devInfo = _invalidHandleValue;
   _WinHidDeviceMatch? best;
 
   try {
+    guidPtr = _alloc(sizeOf<_Guid>()).cast<_Guid>();
+    _hidDGetHidGuid(guidPtr);
+
+    devInfo = _setupDiGetClassDevsW(
+      guidPtr,
+      nullptr,
+      nullptr,
+      _digcfPresent | _digcfDeviceInterface,
+    );
+    if (devInfo == _invalidHandleValue) {
+      return null;
+    }
+
+    ifaceData = _alloc(sizeOf<_SpDeviceInterfaceData>())
+        .cast<_SpDeviceInterfaceData>();
+    reqSizePtr = _alloc(4).cast<Uint32>();
+
+    // On 64-bit Windows SP_DEVICE_INTERFACE_DETAIL_DATA_W.cbSize == 8; on 32-bit == 6.
+    final expectedCbSize = sizeOf<IntPtr>() == 8 ? 8 : 6;
+
     for (var i = 0; i < 256; i++) {
       ifaceData.ref.cbSize = sizeOf<_SpDeviceInterfaceData>();
       final enumOk = _setupDiEnumDeviceInterfaces(
@@ -464,12 +698,14 @@ _WinHidDeviceMatch? _findMatchingDevice() {
         nullptr,
       );
       final detailSize = reqSizePtr.value;
-      if (detailSize <= 4) continue;
+      if (detailSize < expectedCbSize || detailSize > _maxDeviceDetailBytes) {
+        continue;
+      }
 
-      final detailBuf = _alloc(detailSize);
+      Pointer<Uint8> detailBuf = nullptr;
       try {
-        // On 64-bit Windows SP_DEVICE_INTERFACE_DETAIL_DATA_W.cbSize == 8; on 32-bit == 6.
-        detailBuf.cast<Uint32>().value = sizeOf<IntPtr>() == 8 ? 8 : 6;
+        detailBuf = _alloc(detailSize);
+        detailBuf.cast<Uint32>().value = expectedCbSize;
         final detailOk = _setupDiGetDeviceInterfaceDetailW(
           devInfo,
           ifaceData,
@@ -480,7 +716,9 @@ _WinHidDeviceMatch? _findMatchingDevice() {
         );
         if (detailOk == 0) continue;
 
-        final path = _readUtf16(detailBuf + 4, (detailSize - 4) ~/ 2);
+        final pathBytes = detailSize - 4;
+        if (pathBytes < 2) continue;
+        final path = _readUtf16(detailBuf + 4, pathBytes ~/ 2);
         final candidate = _inspectDevice(path);
         if (candidate != null) {
           if (best == null || candidate.score > best.score) {
@@ -492,7 +730,9 @@ _WinHidDeviceMatch? _findMatchingDevice() {
       }
     }
   } finally {
-    _setupDiDestroyDeviceInfoList(devInfo);
+    if (devInfo != _invalidHandleValue) {
+      _setupDiDestroyDeviceInfoList(devInfo);
+    }
     _free(reqSizePtr.cast<Uint8>());
     _free(ifaceData.cast<Uint8>());
     _free(guidPtr.cast<Uint8>());
@@ -505,10 +745,14 @@ _WinHidDeviceMatch? _inspectDevice(String path) {
   final handle = _openHandle(path);
   if (handle == _invalidHandleValue) return null;
 
-  final attrs = _alloc(sizeOf<_HiddAttributes>()).cast<_HiddAttributes>();
-  final preparsedPtr = _alloc(sizeOf<IntPtr>()).cast<Pointer<Void>>();
-  final caps = _alloc(sizeOf<_HidpCaps>()).cast<_HidpCaps>();
+  Pointer<_HiddAttributes> attrs = nullptr;
+  Pointer<Pointer<Void>> preparsedPtr = nullptr;
+  Pointer<_HidpCaps> caps = nullptr;
   try {
+    attrs = _alloc(sizeOf<_HiddAttributes>()).cast<_HiddAttributes>();
+    preparsedPtr = _alloc(sizeOf<IntPtr>()).cast<Pointer<Void>>();
+    caps = _alloc(sizeOf<_HidpCaps>()).cast<_HidpCaps>();
+
     attrs.ref.size = sizeOf<_HiddAttributes>();
     if (_hidDGetAttributes(handle, attrs) == 0) return null;
 
@@ -543,9 +787,10 @@ _WinHidDeviceMatch? _inspectDevice(String path) {
       score += 4;
     }
 
-    final prodBuf = _alloc(256);
+    Pointer<Uint8> prodBuf = nullptr;
     var prodName = '';
     try {
+      prodBuf = _alloc(256);
       if (_hidDGetProductString(handle, prodBuf.cast<Uint16>(), 256) != 0) {
         prodName = _readUtf16(prodBuf, 128).trim();
       }
@@ -570,7 +815,7 @@ _WinHidDeviceMatch? _inspectDevice(String path) {
   }
 }
 
-int _openHandle(String path) {
+int _openHandle(String path, {bool overlapped = false}) {
   final pathPtr = _toUtf16(path);
   try {
     return _createFileW(
@@ -579,7 +824,7 @@ int _openHandle(String path) {
       _fileShareRead | _fileShareWrite,
       nullptr,
       _openExisting,
-      0,
+      overlapped ? _fileFlagOverlapped : 0,
       nullptr,
     );
   } finally {
@@ -618,75 +863,191 @@ String _readUtf16(Pointer<Uint8> ptr, int maxCodeUnits) {
   return String.fromCharCodes(units);
 }
 
-// Lazy-loaded Win32 FFI bindings (only resolved when called on Windows)
-final DynamicLibrary _kernel32 = DynamicLibrary.open('kernel32.dll');
-final DynamicLibrary _hidDll = DynamicLibrary.open('hid.dll');
-final DynamicLibrary _setupApi = DynamicLibrary.open('setupapi.dll');
+String _system32DllPath(String dllName) {
+  final sysRoot = Platform.environment['SystemRoot'] ?? r'C:\Windows';
+  final cleanRoot = sysRoot.endsWith(r'\') || sysRoot.endsWith('/')
+      ? sysRoot.substring(0, sysRoot.length - 1)
+      : sysRoot;
+  return '$cleanRoot\\System32\\$dllName';
+}
 
-final _localAlloc = _kernel32.lookupFunction<
-    Pointer<Void> Function(Uint32, IntPtr),
-    Pointer<Void> Function(int, int)>('LocalAlloc');
-final _localFree = _kernel32.lookupFunction<
-    Pointer<Void> Function(Pointer<Void>),
-    Pointer<Void> Function(Pointer<Void>)>('LocalFree');
-final _createFileW = _kernel32.lookupFunction<
-    IntPtr Function(Pointer<Uint16>, Uint32, Uint32, Pointer<Void>, Uint32,
-        Uint32, Pointer<Void>),
-    int Function(Pointer<Uint16>, int, int, Pointer<Void>, int, int,
-        Pointer<Void>)>('CreateFileW');
+// Lazy-loaded Win32 FFI bindings loaded from %SystemRoot%\System32 (only resolved on Windows).
+final DynamicLibrary _kernel32 = DynamicLibrary.open(
+  _system32DllPath('kernel32.dll'),
+);
+final DynamicLibrary _hidDll = DynamicLibrary.open(_system32DllPath('hid.dll'));
+final DynamicLibrary _setupApi = DynamicLibrary.open(
+  _system32DllPath('setupapi.dll'),
+);
+
+final _localAlloc = _kernel32
+    .lookupFunction<
+      Pointer<Void> Function(Uint32, IntPtr),
+      Pointer<Void> Function(int, int)
+    >('LocalAlloc');
+final _localFree = _kernel32
+    .lookupFunction<
+      Pointer<Void> Function(Pointer<Void>),
+      Pointer<Void> Function(Pointer<Void>)
+    >('LocalFree');
+final _createFileW = _kernel32
+    .lookupFunction<
+      IntPtr Function(
+        Pointer<Uint16>,
+        Uint32,
+        Uint32,
+        Pointer<Void>,
+        Uint32,
+        Uint32,
+        Pointer<Void>,
+      ),
+      int Function(
+        Pointer<Uint16>,
+        int,
+        int,
+        Pointer<Void>,
+        int,
+        int,
+        Pointer<Void>,
+      )
+    >('CreateFileW');
 final _closeHandle = _kernel32
     .lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseHandle');
-final _readFile = _kernel32.lookupFunction<
-    Int32 Function(
-        IntPtr, Pointer<Uint8>, Uint32, Pointer<Uint32>, Pointer<Void>),
-    int Function(
-        int, Pointer<Uint8>, int, Pointer<Uint32>, Pointer<Void>)>('ReadFile');
-final _writeFile = _kernel32.lookupFunction<
-    Int32 Function(
-        IntPtr, Pointer<Uint8>, Uint32, Pointer<Uint32>, Pointer<Void>),
-    int Function(
-        int, Pointer<Uint8>, int, Pointer<Uint32>, Pointer<Void>)>('WriteFile');
+final _readFile = _kernel32
+    .lookupFunction<
+      Int32 Function(
+        IntPtr,
+        Pointer<Uint8>,
+        Uint32,
+        Pointer<Uint32>,
+        Pointer<Void>,
+      ),
+      int Function(int, Pointer<Uint8>, int, Pointer<Uint32>, Pointer<Void>)
+    >('ReadFile');
+final _writeFile = _kernel32
+    .lookupFunction<
+      Int32 Function(
+        IntPtr,
+        Pointer<Uint8>,
+        Uint32,
+        Pointer<Uint32>,
+        Pointer<Void>,
+      ),
+      int Function(int, Pointer<Uint8>, int, Pointer<Uint32>, Pointer<Void>)
+    >('WriteFile');
+final _createEventW = _kernel32
+    .lookupFunction<
+      IntPtr Function(Pointer<Void>, Int32, Int32, Pointer<Uint16>),
+      int Function(Pointer<Void>, int, int, Pointer<Uint16>)
+    >('CreateEventW');
+final _setEvent = _kernel32
+    .lookupFunction<Int32 Function(IntPtr), int Function(int)>('SetEvent');
+final _resetEvent = _kernel32
+    .lookupFunction<Int32 Function(IntPtr), int Function(int)>('ResetEvent');
+final _waitForSingleObject = _kernel32
+    .lookupFunction<Uint32 Function(IntPtr, Uint32), int Function(int, int)>(
+      'WaitForSingleObject',
+    );
+final _waitForMultipleObjects = _kernel32
+    .lookupFunction<
+      Uint32 Function(Uint32, Pointer<IntPtr>, Int32, Uint32),
+      int Function(int, Pointer<IntPtr>, int, int)
+    >('WaitForMultipleObjects');
+final _getOverlappedResult = _kernel32
+    .lookupFunction<
+      Int32 Function(IntPtr, Pointer<Void>, Pointer<Uint32>, Int32),
+      int Function(int, Pointer<Void>, Pointer<Uint32>, int)
+    >('GetOverlappedResult');
+final _cancelIoEx = _kernel32
+    .lookupFunction<
+      Int32 Function(IntPtr, Pointer<Void>),
+      int Function(int, Pointer<Void>)
+    >('CancelIoEx');
+final _getLastError = _kernel32
+    .lookupFunction<Uint32 Function(), int Function()>('GetLastError');
 
-final _hidDGetHidGuid = _hidDll.lookupFunction<
-    Void Function(Pointer<_Guid>),
-    void Function(Pointer<_Guid>)>('HidD_GetHidGuid');
-final _hidDGetAttributes = _hidDll.lookupFunction<
-    Uint8 Function(IntPtr, Pointer<_HiddAttributes>),
-    int Function(int, Pointer<_HiddAttributes>)>('HidD_GetAttributes');
-final _hidDGetPreparsedData = _hidDll.lookupFunction<
-    Uint8 Function(IntPtr, Pointer<Pointer<Void>>),
-    int Function(int, Pointer<Pointer<Void>>)>('HidD_GetPreparsedData');
-final _hidDFreePreparsedData = _hidDll.lookupFunction<
-    Uint8 Function(Pointer<Void>),
-    int Function(Pointer<Void>)>('HidD_FreePreparsedData');
-final _hidPGetCaps = _hidDll.lookupFunction<
-    Int32 Function(Pointer<Void>, Pointer<_HidpCaps>),
-    int Function(Pointer<Void>, Pointer<_HidpCaps>)>('HidP_GetCaps');
-final _hidDSetFeature = _hidDll.lookupFunction<
-    Uint8 Function(IntPtr, Pointer<Uint8>, Uint32),
-    int Function(int, Pointer<Uint8>, int)>('HidD_SetFeature');
-final _hidDGetFeature = _hidDll.lookupFunction<
-    Uint8 Function(IntPtr, Pointer<Uint8>, Uint32),
-    int Function(int, Pointer<Uint8>, int)>('HidD_GetFeature');
-final _hidDGetProductString = _hidDll.lookupFunction<
-    Uint8 Function(IntPtr, Pointer<Uint16>, Uint32),
-    int Function(int, Pointer<Uint16>, int)>('HidD_GetProductString');
+final _hidDGetHidGuid = _hidDll
+    .lookupFunction<
+      Void Function(Pointer<_Guid>),
+      void Function(Pointer<_Guid>)
+    >('HidD_GetHidGuid');
+final _hidDGetAttributes = _hidDll
+    .lookupFunction<
+      Uint8 Function(IntPtr, Pointer<_HiddAttributes>),
+      int Function(int, Pointer<_HiddAttributes>)
+    >('HidD_GetAttributes');
+final _hidDGetPreparsedData = _hidDll
+    .lookupFunction<
+      Uint8 Function(IntPtr, Pointer<Pointer<Void>>),
+      int Function(int, Pointer<Pointer<Void>>)
+    >('HidD_GetPreparsedData');
+final _hidDFreePreparsedData = _hidDll
+    .lookupFunction<Uint8 Function(Pointer<Void>), int Function(Pointer<Void>)>(
+      'HidD_FreePreparsedData',
+    );
+final _hidPGetCaps = _hidDll
+    .lookupFunction<
+      Int32 Function(Pointer<Void>, Pointer<_HidpCaps>),
+      int Function(Pointer<Void>, Pointer<_HidpCaps>)
+    >('HidP_GetCaps');
+final _hidDSetFeature = _hidDll
+    .lookupFunction<
+      Uint8 Function(IntPtr, Pointer<Uint8>, Uint32),
+      int Function(int, Pointer<Uint8>, int)
+    >('HidD_SetFeature');
+final _hidDGetFeature = _hidDll
+    .lookupFunction<
+      Uint8 Function(IntPtr, Pointer<Uint8>, Uint32),
+      int Function(int, Pointer<Uint8>, int)
+    >('HidD_GetFeature');
+final _hidDGetProductString = _hidDll
+    .lookupFunction<
+      Uint8 Function(IntPtr, Pointer<Uint16>, Uint32),
+      int Function(int, Pointer<Uint16>, int)
+    >('HidD_GetProductString');
 
-final _setupDiGetClassDevsW = _setupApi.lookupFunction<
-    IntPtr Function(
-        Pointer<_Guid>, Pointer<Uint16>, Pointer<Void>, Uint32),
-    int Function(Pointer<_Guid>, Pointer<Uint16>, Pointer<Void>,
-        int)>('SetupDiGetClassDevsW');
-final _setupDiEnumDeviceInterfaces = _setupApi.lookupFunction<
-    Int32 Function(IntPtr, Pointer<Void>, Pointer<_Guid>, Uint32,
-        Pointer<_SpDeviceInterfaceData>),
-    int Function(int, Pointer<Void>, Pointer<_Guid>, int,
-        Pointer<_SpDeviceInterfaceData>)>('SetupDiEnumDeviceInterfaces');
-final _setupDiGetDeviceInterfaceDetailW = _setupApi.lookupFunction<
-    Int32 Function(IntPtr, Pointer<_SpDeviceInterfaceData>, Pointer<Uint8>,
-        Uint32, Pointer<Uint32>, Pointer<Void>),
-    int Function(int, Pointer<_SpDeviceInterfaceData>, Pointer<Uint8>, int,
-        Pointer<Uint32>, Pointer<Void>)>('SetupDiGetDeviceInterfaceDetailW');
-final _setupDiDestroyDeviceInfoList = _setupApi.lookupFunction<
-    Int32 Function(IntPtr),
-    int Function(int)>('SetupDiDestroyDeviceInfoList');
+final _setupDiGetClassDevsW = _setupApi
+    .lookupFunction<
+      IntPtr Function(Pointer<_Guid>, Pointer<Uint16>, Pointer<Void>, Uint32),
+      int Function(Pointer<_Guid>, Pointer<Uint16>, Pointer<Void>, int)
+    >('SetupDiGetClassDevsW');
+final _setupDiEnumDeviceInterfaces = _setupApi
+    .lookupFunction<
+      Int32 Function(
+        IntPtr,
+        Pointer<Void>,
+        Pointer<_Guid>,
+        Uint32,
+        Pointer<_SpDeviceInterfaceData>,
+      ),
+      int Function(
+        int,
+        Pointer<Void>,
+        Pointer<_Guid>,
+        int,
+        Pointer<_SpDeviceInterfaceData>,
+      )
+    >('SetupDiEnumDeviceInterfaces');
+final _setupDiGetDeviceInterfaceDetailW = _setupApi
+    .lookupFunction<
+      Int32 Function(
+        IntPtr,
+        Pointer<_SpDeviceInterfaceData>,
+        Pointer<Uint8>,
+        Uint32,
+        Pointer<Uint32>,
+        Pointer<Void>,
+      ),
+      int Function(
+        int,
+        Pointer<_SpDeviceInterfaceData>,
+        Pointer<Uint8>,
+        int,
+        Pointer<Uint32>,
+        Pointer<Void>,
+      )
+    >('SetupDiGetDeviceInterfaceDetailW');
+final _setupDiDestroyDeviceInfoList = _setupApi
+    .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
+      'SetupDiDestroyDeviceInfoList',
+    );

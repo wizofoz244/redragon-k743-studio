@@ -1,10 +1,12 @@
 import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+
 import 'hid_packet_log.dart';
 import 'k743_constants.dart';
 import 'k743_layout.dart';
 
-/// Shared 20-byte packet codec for the 2.4GHz Wireless CDev3632 protocol (Report 0x13).
+/// Shared 20-byte packet codec for the 2.4GHz Wireless HID protocol (Report 0x13).
 class K743WirelessPacket {
   K743WirelessPacket._();
 
@@ -94,6 +96,7 @@ class MockK743Transport implements K743Transport {
   final ValueNotifier<List<HidPacketLogEntry>> logs = ValueNotifier([]);
 
   bool _connected = false;
+  bool _disposed = false;
   int _pendingReadCmd = 0;
   int _pendingReadSubCmd = 0;
   int _pendingReadPktIdx = 0;
@@ -115,13 +118,15 @@ class MockK743Transport implements K743Transport {
     _ledConfig = Uint8List(K743Constants.ledConfigLength);
     _ledConfig[0x02] = 2; // debounce
     _ledConfig[0x03] = 2;
-    _ledConfig[0x0A] = 10; // Retro Snake (hwMode 10 -> DefLedIndex 10, tableIndex 9)
+    _ledConfig[0x0A] =
+        10; // Retro Snake (hwMode 10 -> DefLedIndex 10, tableIndex 9)
     _ledConfig[0x16] = 10; // tap delay
     _ledConfig[0x18] = 10; // sleep 10 min
     _ledConfig[0x38] = 0xFF;
     _ledConfig[0x39] = 0xFF;
     _ledConfig[0x3A + 2 * 9] = 16; // brightness level 3 (HW 16)
-    _ledConfig[0x3B + 2 * 9] = (2 << 4) | 7; // speed 2, random/rainbow color slot
+    _ledConfig[0x3B + 2 * 9] =
+        (2 << 4) | 7; // speed 2, random/rainbow color slot
     _ledConfig[0x7E] = K743Constants.magicByte0;
     _ledConfig[0x7F] = K743Constants.magicByte1;
 
@@ -194,6 +199,7 @@ class MockK743Transport implements K743Transport {
     Uint8List bytes,
     String summary,
   ) {
+    if (_disposed) return;
     _logBuffer.add(
       HidPacketLogEntry(
         timestamp: DateTime.now(),
@@ -398,11 +404,7 @@ class MockK743Transport implements K743Transport {
         }
         break;
       case K743Constants.cmd3632GameRgb:
-        _copySlice(
-          _gameRgb,
-          pktIdx * K743Constants.wirelessChunkMax,
-          payload,
-        );
+        _copySlice(_gameRgb, pktIdx * K743Constants.wirelessChunkMax, payload);
         break;
       case K743Constants.cmd3632Led:
         _copySlice(
@@ -412,18 +414,14 @@ class MockK743Transport implements K743Transport {
         );
         break;
       case K743Constants.cmd3632LedRgbTab:
-        _copySlice(
-          _rgbTab,
-          pktIdx * K743Constants.wirelessChunkMax,
-          payload,
-        );
+        _copySlice(_rgbTab, pktIdx * K743Constants.wirelessChunkMax, payload);
         break;
       case K743Constants.cmd3632ScreenParam:
         _handleClockPayload(payload);
         break;
       case K743Constants.cmd3632Reset:
         _initDefaults();
-        return; // Reset does not wait for ACK in CDev3632
+        return; // Reset does not wait for ACK in 2.4GHz Wireless mode
     }
 
     _emitWirelessAck(cmd, pktIdx, subCmd);
@@ -471,7 +469,10 @@ class MockK743Transport implements K743Transport {
       packetIndex: pktIdx,
       subCmd: subCmd,
     );
-    _pushInput(ack, '2.4G ACK cmd=0x${cmd.toRadixString(16).toUpperCase()} pkt=$pktIdx');
+    _pushInput(
+      ack,
+      '2.4G ACK cmd=0x${cmd.toRadixString(16).toUpperCase()} pkt=$pktIdx',
+    );
   }
 
   void _emitWirelessNack(int cmd, int pktIdx) {
@@ -493,10 +494,13 @@ class MockK743Transport implements K743Transport {
     final total = data.isEmpty
         ? 1
         : (data.length + K743Constants.wirelessChunkMax - 1) ~/
-            K743Constants.wirelessChunkMax;
+              K743Constants.wirelessChunkMax;
     for (var i = 0; i < total; i++) {
       final start = i * K743Constants.wirelessChunkMax;
-      final end = (start + K743Constants.wirelessChunkMax).clamp(0, data.length);
+      final end = (start + K743Constants.wirelessChunkMax).clamp(
+        0,
+        data.length,
+      );
       final pkt = K743WirelessPacket.build(
         cmd: cmd,
         totalPackets: total,
@@ -588,12 +592,18 @@ class MockK743Transport implements K743Transport {
   @override
   void clearLogs() {
     _logBuffer.clear();
-    logs.value = [];
+    if (!_disposed) {
+      logs.value = [];
+    }
   }
 
   @override
   void dispose() {
-    _inputController.close();
+    if (_disposed) return;
+    _disposed = true;
+    if (!_inputController.isClosed) {
+      unawaited(_inputController.close());
+    }
     logs.dispose();
   }
 }

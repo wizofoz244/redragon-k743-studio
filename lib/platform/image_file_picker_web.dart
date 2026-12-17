@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:js_interop';
 import 'dart:typed_data';
+
 import 'package:web/web.dart' as web;
+
+const int _maxImageFileBytes = 25 * 1024 * 1024;
 
 class PickedImageFile {
   const PickedImageFile({required this.name, required this.bytes});
@@ -12,18 +15,20 @@ class PickedImageFile {
 Future<PickedImageFile?> pickImageFile() async {
   final input = web.document.createElement('input') as web.HTMLInputElement;
   input.type = 'file';
-  input.accept = 'image/png,image/jpeg,image/gif,image/webp';
+  input.accept = 'image/png,image/jpeg,image/gif,image/webp,image/bmp';
   input.style.display = 'none';
   web.document.body?.appendChild(input);
 
   final completer = Completer<PickedImageFile?>();
 
-  void cleanup() {
-    input.remove();
-  }
-
   late final JSFunction onChange;
   late final JSFunction onCancel;
+
+  void cleanup() {
+    input.removeEventListener('change', onChange);
+    input.removeEventListener('cancel', onCancel);
+    input.remove();
+  }
 
   onChange = ((web.Event _) {
     final files = input.files;
@@ -39,17 +44,38 @@ Future<PickedImageFile?> pickImageFile() async {
       return;
     }
 
-    final fileName = file.name;
-    file.arrayBuffer().toDart.then((JSArrayBuffer ab) {
+    if (file.size > _maxImageFileBytes) {
       cleanup();
-      final bytes = ab.toDart.asUint8List();
       if (!completer.isCompleted) {
-        completer.complete(PickedImageFile(name: fileName, bytes: bytes));
+        completer.completeError(
+          StateError('Image exceeds the 25 MB maximum size limit.'),
+        );
       }
-    }).catchError((Object err) {
-      cleanup();
-      if (!completer.isCompleted) completer.completeError(err);
-    });
+      return;
+    }
+
+    final fileName = file.name;
+    unawaited(() async {
+      try {
+        final ab = await file.arrayBuffer().toDart;
+        cleanup();
+        final bytes = ab.toDart.asUint8List();
+        if (bytes.length > _maxImageFileBytes) {
+          if (!completer.isCompleted) {
+            completer.completeError(
+              StateError('Image exceeds the 25 MB maximum size limit.'),
+            );
+          }
+          return;
+        }
+        if (!completer.isCompleted) {
+          completer.complete(PickedImageFile(name: fileName, bytes: bytes));
+        }
+      } catch (err) {
+        cleanup();
+        if (!completer.isCompleted) completer.completeError(err);
+      }
+    }());
   }).toJS;
 
   onCancel = ((web.Event _) {

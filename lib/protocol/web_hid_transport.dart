@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
+
 import 'package:flutter/foundation.dart';
+
 import 'hid_packet_log.dart';
 import 'k743_constants.dart';
 import 'k743_transport.dart';
@@ -186,7 +188,10 @@ class WebHidTransport implements K743Transport {
         return;
       }
       final view = event.data.toDart;
-      final raw = view.buffer.asUint8List(view.offsetInBytes, view.lengthInBytes);
+      final raw = view.buffer.asUint8List(
+        view.offsetInBytes,
+        view.lengthInBytes,
+      );
       final targetLen = rid == K743Constants.wirelessReportId
           ? K743Constants.wirelessReportLength
           : K743Constants.inputReportLength;
@@ -194,7 +199,13 @@ class WebHidTransport implements K743Transport {
       final summary = rid == K743Constants.wirelessReportId
           ? '2.4G IN cmd=0x${normalized[1].toRadixString(16).toUpperCase()} pkt=${normalized[3]}'
           : 'IN cmd=0x${normalized[1].toRadixString(16).toUpperCase()} chk=${normalized[4]}';
-      _record(HidPacketDirection.rx, HidPacketKind.input, rid, normalized, summary);
+      _record(
+        HidPacketDirection.rx,
+        HidPacketKind.input,
+        rid,
+        normalized,
+        summary,
+      );
       if (!_inputController.isClosed) {
         _inputController.add(normalized);
       }

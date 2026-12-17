@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../../protocol/k743_layout.dart';
 import '../../protocol/k743_protocol.dart';
 import '../../state/studio_controller.dart';
@@ -25,10 +26,7 @@ class _KeymapTabState extends State<KeymapTab> {
     );
     final currentRaw = c.getKeyBinding(selectedKey.matrixIndex);
     final currentLabel = K743Layout.describeKeycode4(currentRaw);
-    final rawHex = currentRaw
-        .toRadixString(16)
-        .padLeft(8, '0')
-        .toUpperCase();
+    final rawHex = currentRaw.toRadixString(16).padLeft(8, '0').toUpperCase();
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
@@ -59,8 +57,8 @@ class _KeymapTabState extends State<KeymapTab> {
                     onSelectionChanged: (s) => c.setActiveLayer(s.first),
                   ),
                   FilledButton.icon(
-                    onPressed: c.isConnected && !c.busy
-                        ? c.writeActiveLayerToDevice
+                    onPressed: c.isConnected && !c.isIoBusy
+                        ? () => _handleWriteLayer(context, c)
                         : null,
                     icon: const Icon(Icons.save),
                     label: Text(
@@ -135,9 +133,11 @@ class _KeymapTabState extends State<KeymapTab> {
                           isExpanded: true,
                           value: _selectedOptionIdx,
                           items: [
-                            for (var i = 0;
-                                i < K743Layout.commonBindings.length;
-                                i++)
+                            for (
+                              var i = 0;
+                              i < K743Layout.commonBindings.length;
+                              i++
+                            )
                               DropdownMenuItem(
                                 value: i,
                                 child: Text(K743Layout.commonBindings[i].label),
@@ -154,28 +154,36 @@ class _KeymapTabState extends State<KeymapTab> {
                         label: const Text('LCtrl'),
                         selected: (_modMask & 0x01) != 0,
                         onSelected: (v) => setState(
-                          () => _modMask = v ? (_modMask | 0x01) : (_modMask & ~0x01),
+                          () => _modMask = v
+                              ? (_modMask | 0x01)
+                              : (_modMask & ~0x01),
                         ),
                       ),
                       FilterChip(
                         label: const Text('LShift'),
                         selected: (_modMask & 0x02) != 0,
                         onSelected: (v) => setState(
-                          () => _modMask = v ? (_modMask | 0x02) : (_modMask & ~0x02),
+                          () => _modMask = v
+                              ? (_modMask | 0x02)
+                              : (_modMask & ~0x02),
                         ),
                       ),
                       FilterChip(
                         label: const Text('LAlt'),
                         selected: (_modMask & 0x04) != 0,
                         onSelected: (v) => setState(
-                          () => _modMask = v ? (_modMask | 0x04) : (_modMask & ~0x04),
+                          () => _modMask = v
+                              ? (_modMask | 0x04)
+                              : (_modMask & ~0x04),
                         ),
                       ),
                       FilterChip(
                         label: const Text('LWin / Cmd'),
                         selected: (_modMask & 0x08) != 0,
                         onSelected: (v) => setState(
-                          () => _modMask = v ? (_modMask | 0x08) : (_modMask & ~0x08),
+                          () => _modMask = v
+                              ? (_modMask | 0x08)
+                              : (_modMask & ~0x08),
                         ),
                       ),
                       FilledButton.tonalIcon(
@@ -185,12 +193,15 @@ class _KeymapTabState extends State<KeymapTab> {
                           final encoded = opt.isFn
                               ? K743Protocol.encodeFnKey(opt.fnIndex)
                               : opt.isMedia
-                                  ? K743Protocol.encodeMediaKey(opt.usage)
-                                  : K743Protocol.encodeStandardKey(
-                                      hidUsage: opt.usage,
-                                      modifierMask: _modMask,
-                                    );
-                          c.setKeyBindingLocal(selectedKey.matrixIndex, encoded);
+                              ? K743Protocol.encodeMediaKey(opt.usage)
+                              : K743Protocol.encodeStandardKey(
+                                  hidUsage: opt.usage,
+                                  modifierMask: _modMask,
+                                );
+                          c.setKeyBindingLocal(
+                            selectedKey.matrixIndex,
+                            encoded,
+                          );
                         },
                         icon: const Icon(Icons.edit),
                         label: const Text('Stage Binding'),
@@ -210,5 +221,41 @@ class _KeymapTabState extends State<KeymapTab> {
         ],
       ),
     );
+  }
+
+  Future<void> _handleWriteLayer(
+    BuildContext context,
+    StudioController controller,
+  ) async {
+    final layer = controller.activeLayer;
+    if (controller.isMatrixLayerLoaded(layer)) {
+      await controller.writeActiveLayerToDevice();
+      return;
+    }
+
+    final layerName = K743Layout.layerNames[layer];
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Overwrite Unread $layerName Layer?'),
+        content: Text(
+          'The $layerName layer has not been read from your keyboard yet. '
+          'Writing now will overwrite all 128 key entries on this layer with the studio buffer.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Overwrite Layer'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await controller.writeActiveLayerToDevice(allowOverwriteUnread: true);
+    }
   }
 }

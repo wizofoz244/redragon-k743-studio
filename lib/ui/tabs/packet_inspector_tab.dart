@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+
 import '../../protocol/hid_packet_log.dart';
 import '../../state/studio_controller.dart';
 
@@ -16,11 +17,15 @@ class _PacketInspectorTabState extends State<PacketInspectorTab> {
 
   @override
   Widget build(BuildContext context) {
-    final entries = widget.controller.packetLogs.where((e) {
-      if (_filter == 'tx') return e.direction == HidPacketDirection.tx;
-      if (_filter == 'rx') return e.direction == HidPacketDirection.rx;
-      return true;
-    }).toList().reversed.toList();
+    final entries = widget.controller.packetLogs
+        .where((e) {
+          if (_filter == 'tx') return e.direction == HidPacketDirection.tx;
+          if (_filter == 'rx') return e.direction == HidPacketDirection.rx;
+          return true;
+        })
+        .toList()
+        .reversed
+        .toList();
 
     return Padding(
       padding: const EdgeInsets.all(20),
@@ -50,8 +55,10 @@ class _PacketInspectorTabState extends State<PacketInspectorTab> {
                     ? null
                     : () async {
                         final text = entries
-                            .map((e) =>
-                                '${e.timestamp.toIso8601String()} ${e.direction.name.toUpperCase()} ${e.summary} | ${e.hexPreview}')
+                            .map(
+                              (e) =>
+                                  '${e.timestamp.toIso8601String()} ${e.direction.name.toUpperCase()} ${e.summary} | ${e.hexPreview}',
+                            )
                             .join('\n');
                         await Clipboard.setData(ClipboardData(text: text));
                         if (context.mounted) {
@@ -95,8 +102,8 @@ class _PacketInspectorTabState extends State<PacketInspectorTab> {
                         final badgeColor = e.kind == HidPacketKind.info
                             ? Colors.amber
                             : (isTx
-                                ? const Color(0xFF64B5F6)
-                                : const Color(0xFF26C6DA));
+                                  ? const Color(0xFF64B5F6)
+                                  : const Color(0xFF26C6DA));
                         final kindLabel = e.kind == HidPacketKind.info
                             ? 'INFO'
                             : '${e.direction.name.toUpperCase()} ${switch (e.kind) {

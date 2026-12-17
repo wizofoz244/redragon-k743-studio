@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
+
 import '../../protocol/k743_layout.dart';
 import '../../protocol/k743_protocol.dart';
 import '../../protocol/led_effect_simulator.dart';
@@ -44,8 +46,10 @@ class _LightingTabState extends State<LightingTab> {
     _previewTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
       if (!mounted) return;
       final led = controller.ledState;
-      // Skip unnecessary repaints on static OFF mode unless custom preview is playing
-      if (led.hwMode == 0 && !_customPreviewPlaying) return;
+      // Skip unnecessary repaints on static modes unless custom preview is playing
+      final isStaticHardwareMode =
+          led.hwMode == 0 || led.hwMode == 1 || led.hwMode == 21;
+      if (isStaticHardwareMode && !_customPreviewPlaying) return;
       setState(() {
         _timeSeconds = _clock.elapsedMilliseconds / 1000.0;
       });
@@ -73,7 +77,8 @@ class _LightingTabState extends State<LightingTab> {
   @override
   Widget build(BuildContext context) {
     final led = controller.ledState;
-    final activeMode = K743Layout.modeByHwId(led.hwMode) ?? K743Layout.ledModes[7];
+    final activeMode =
+        K743Layout.modeByHwId(led.hwMode) ?? K743Layout.ledModes[7];
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
@@ -101,7 +106,8 @@ class _LightingTabState extends State<LightingTab> {
                       ),
                       const SizedBox(width: 8),
                       FilledButton.icon(
-                        onPressed: controller.isConnected && !controller.busy
+                        onPressed:
+                            controller.isConnected && !controller.isIoBusy
                             ? controller.applyLedConfig
                             : null,
                         icon: const Icon(Icons.check),
@@ -141,8 +147,8 @@ class _LightingTabState extends State<LightingTab> {
                               divisions: 5,
                               onChanged: activeMode.hasBrightness
                                   ? (v) => controller.updateLedDraft(
-                                        brightnessLevel: v.round(),
-                                      )
+                                      brightnessLevel: v.round(),
+                                    )
                                   : null,
                             ),
                           ],
@@ -161,8 +167,8 @@ class _LightingTabState extends State<LightingTab> {
                               divisions: 4,
                               onChanged: activeMode.hasSpeed
                                   ? (v) => controller.updateLedDraft(
-                                        speedLevel: v.round(),
-                                      )
+                                      speedLevel: v.round(),
+                                    )
                                   : null,
                             ),
                           ],
@@ -193,7 +199,9 @@ class _LightingTabState extends State<LightingTab> {
                                   ),
                                 if (activeMode.hasRandom)
                                   ChoiceChip(
-                                    key: const ValueKey('color_slot_chip_rainbow'),
+                                    key: const ValueKey(
+                                      'color_slot_chip_rainbow',
+                                    ),
                                     label: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
@@ -254,7 +262,7 @@ class _LightingTabState extends State<LightingTab> {
                       const SizedBox(width: 8),
                       const Expanded(
                         child: Text(
-                          'Per-Key Custom RGB Painter (Mode 18)',
+                          'Per-Key Custom RGB Painter · Self-Define (Mode 21)',
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
@@ -263,7 +271,8 @@ class _LightingTabState extends State<LightingTab> {
                       ),
                       const SizedBox(width: 8),
                       FilledButton.icon(
-                        onPressed: controller.isConnected && !controller.busy
+                        onPressed:
+                            controller.isConnected && !controller.isIoBusy
                             ? controller.uploadPerKeyRgb
                             : null,
                         icon: const Icon(Icons.upload),
@@ -304,7 +313,8 @@ class _LightingTabState extends State<LightingTab> {
                         child: const Text('Gaming WASD'),
                       ),
                       OutlinedButton(
-                        onPressed: () => controller.applyPerKeyPreset('rainbow'),
+                        onPressed: () =>
+                            controller.applyPerKeyPreset('rainbow'),
                         child: const Text('Rainbow'),
                       ),
                       OutlinedButton(
@@ -359,10 +369,7 @@ class _LightingTabState extends State<LightingTab> {
                 const Expanded(
                   child: Text(
                     'Custom Live Animation Stream (Self-Define)',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -383,10 +390,10 @@ class _LightingTabState extends State<LightingTab> {
                   onPressed: !controller.isConnected
                       ? null
                       : controller.streamingCustomPattern
-                          ? controller.stopCustomPatternStream
-                          : (controller.busy
-                              ? null
-                              : controller.startCustomPatternStream),
+                      ? controller.stopCustomPatternStream
+                      : (controller.isIoBusy
+                            ? null
+                            : controller.startCustomPatternStream),
                   icon: Icon(
                     controller.streamingCustomPattern
                         ? Icons.stop
@@ -457,8 +464,8 @@ class _LightingTabState extends State<LightingTab> {
 
   Widget _buildCustomPatternPreview(double fps) {
     final t = _customPreviewPlaying ? _timeSeconds : 0.0;
-    final raw = controller.customPatternId ==
-            LedEffectSimulator.customKeyframesId
+    final raw =
+        controller.customPatternId == LedEffectSimulator.customKeyframesId
         ? LedEffectSimulator.sampleKeyframeSequence(
             keyframes: controller.customKeyframes,
             timeSeconds: t,
@@ -489,10 +496,7 @@ class _LightingTabState extends State<LightingTab> {
         SizedBox(
           width: double.infinity,
           height: 220,
-          child: KeyboardCanvas(
-            keyColors: calibrated,
-            onKeyTap: (_) {},
-          ),
+          child: KeyboardCanvas(keyColors: calibrated, onKeyTap: (_) {}),
         ),
       ],
     );
@@ -551,8 +555,8 @@ class _LightingTabState extends State<LightingTab> {
                 label: Text('Update Frame ${selectedIdx + 1}'),
               ),
               OutlinedButton.icon(
-                onPressed: controller.streamingCustomPattern ||
-                        frames.length <= 1
+                onPressed:
+                    controller.streamingCustomPattern || frames.length <= 1
                     ? null
                     : controller.deleteSelectedKeyframe,
                 icon: const Icon(Icons.delete_outline, size: 18),
@@ -675,7 +679,7 @@ class _LightingTabState extends State<LightingTab> {
                 ),
                 const SizedBox(width: 8),
                 FilledButton.tonalIcon(
-                  onPressed: controller.isConnected && !controller.busy
+                  onPressed: controller.isConnected && !controller.isIoBusy
                       ? controller.uploadCalibratedPalette
                       : null,
                   icon: const Icon(Icons.colorize),

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
+
 import 'k743_constants.dart';
 import 'k743_layout.dart';
 import 'k743_transport.dart';
@@ -32,6 +33,13 @@ class K743LedState {
   int sleepMinutes;
 
   factory K743LedState.fromRaw(Uint8List raw) {
+    if (raw.length < K743Constants.ledConfigLength) {
+      throw ArgumentError.value(
+        raw.length,
+        'raw.length',
+        'Expected at least ${K743Constants.ledConfigLength} bytes for LED config',
+      );
+    }
     final hasTable = raw[0x38] == 0xFF && raw[0x39] == 0xFF;
     final hwMode = hasTable
         ? raw[0x0A]
@@ -82,18 +90,24 @@ class K743LedState {
 
   /// Applies edits onto a copy of [rawBuffer] (Read-Modify-Write) with magic footer.
   ///
-  /// Uses the standard (non-LowDelay) `0x493810` LED buffer layout matching `KB.ini`.
+  /// Uses the standard 128-byte LED configuration buffer layout.
   Uint8List toRawBuffer() {
     final out = Uint8List.fromList(rawBuffer);
-    final brightHw = K743Constants.brightnessHwValues[
-        brightnessLevel.clamp(0, K743Constants.brightnessHwValues.length - 1)];
-    final speedHw = K743Constants.speedHwValues[
-        speedLevel.clamp(0, K743Constants.speedHwValues.length - 1)];
+    final brightHw =
+        K743Constants.brightnessHwValues[brightnessLevel.clamp(
+          0,
+          K743Constants.brightnessHwValues.length - 1,
+        )];
+    final speedHw =
+        K743Constants.speedHwValues[speedLevel.clamp(
+          0,
+          K743Constants.speedHwValues.length - 1,
+        )];
 
     out[0x02] = debounceLevel & 0xFF;
     out[0x03] = debounceLevel & 0xFF;
     out[0x05] = 0x00;
-    out[0x09] = hwMode == 21 ? 0x01 : 0x00; // Self-Define flag (Wireshark verified)
+    out[0x09] = hwMode == 21 ? 0x01 : 0x00; // Self-Define mode flag
     out[0x0A] = hwMode & 0xFF;
     out[0x16] = tapDelay & 0xFF;
     out[0x18] = sleepMinutes & 0xFF;
@@ -113,7 +127,7 @@ class K743LedState {
   }
 }
 
-/// High-level K743SP-PRO-RGB (Fw=26 / CDevG5KB) protocol client.
+/// High-level K743SP-PRO-RGB (Wired & 2.4GHz HID) protocol client.
 class K743Protocol {
   K743Protocol(
     this.transport, {
@@ -136,14 +150,13 @@ class K743Protocol {
     required int packetIndex,
     required int subCmd,
     Uint8List? payload,
-  }) =>
-      K743WirelessPacket.build(
-        cmd: cmd,
-        totalPackets: totalPackets,
-        packetIndex: packetIndex,
-        subCmd: subCmd,
-        payload: payload,
-      );
+  }) => K743WirelessPacket.build(
+    cmd: cmd,
+    totalPackets: totalPackets,
+    packetIndex: packetIndex,
+    subCmd: subCmd,
+    payload: payload,
+  );
 
   static Uint8List buildFeaturePacket({
     required int cmd,
@@ -162,7 +175,11 @@ class K743Protocol {
     pkt[5] = packetIndex & 0xFF;
     pkt[6] = chunk.length & 0xFF;
     pkt[7] = (chunk.length >> 8) & 0xFF;
-    for (var i = 0; i < chunk.length && i < K743Constants.featurePayloadMax; i++) {
+    for (
+      var i = 0;
+      i < chunk.length && i < K743Constants.featurePayloadMax;
+      i++
+    ) {
       pkt[8 + i] = chunk[i];
     }
     return pkt;
@@ -170,14 +187,18 @@ class K743Protocol {
 
   Future<void> _sendWithRetry(Uint8List packet) async {
     Object? lastError;
-    for (var attempt = 0; attempt < 2; attempt++) {
+    for (var attempt = 0; attempt < 3; attempt++) {
       try {
         await transport.sendFeatureReport(K743Constants.reportId, packet);
         return;
       } catch (e) {
         lastError = e;
         if (attempt < 2) {
-          await Future<void>.delayed(const Duration(milliseconds: 70));
+          await Future<void>.delayed(
+            ioDelay == Duration.zero
+                ? Duration.zero
+                : const Duration(milliseconds: 70),
+          );
         }
       }
     }
@@ -192,11 +213,14 @@ class K743Protocol {
     final totalPackets = data.isEmpty
         ? 1
         : (data.length + K743Constants.featurePayloadMax - 1) ~/
-            K743Constants.featurePayloadMax;
+              K743Constants.featurePayloadMax;
 
     for (var i = 0; i < totalPackets; i++) {
       final start = i * K743Constants.featurePayloadMax;
-      final end = (start + K743Constants.featurePayloadMax).clamp(0, data.length);
+      final end = (start + K743Constants.featurePayloadMax).clamp(
+        0,
+        data.length,
+      );
       final chunk = data.sublist(start, end);
       if (ioDelay > Duration.zero) await Future<void>.delayed(ioDelay);
       final pkt = buildFeaturePacket(
@@ -219,11 +243,14 @@ class K743Protocol {
     final totalPackets = length == 0
         ? 1
         : (length + K743Constants.featurePayloadMax - 1) ~/
-            K743Constants.featurePayloadMax;
+              K743Constants.featurePayloadMax;
 
     for (var i = 0; i < totalPackets; i++) {
       final start = i * K743Constants.featurePayloadMax;
-      final chunkLen = (length - start).clamp(0, K743Constants.featurePayloadMax);
+      final chunkLen = (length - start).clamp(
+        0,
+        K743Constants.featurePayloadMax,
+      );
       if (ioDelay > Duration.zero) await Future<void>.delayed(ioDelay);
 
       final req = Uint8List(K743Constants.featureReportLength);
@@ -255,12 +282,14 @@ class K743Protocol {
     final totalPackets = data.isEmpty
         ? 1
         : (data.length + K743Constants.wirelessChunkMax - 1) ~/
-            K743Constants.wirelessChunkMax;
+              K743Constants.wirelessChunkMax;
 
     for (var pktIdx = 0; pktIdx < totalPackets; pktIdx++) {
       final start = pktIdx * K743Constants.wirelessChunkMax;
-      final end =
-          (start + K743Constants.wirelessChunkMax).clamp(0, data.length);
+      final end = (start + K743Constants.wirelessChunkMax).clamp(
+        0,
+        data.length,
+      );
       final chunk = data.isEmpty ? Uint8List(0) : data.sublist(start, end);
       final pkt = build3632Packet(
         cmd: cmd,
@@ -283,9 +312,15 @@ class K743Protocol {
         if (ioDelay > Duration.zero) {
           await Future<void>.delayed(const Duration(milliseconds: 15));
         }
-        final ackFuture = _waitFor3632Ack(cmd: cmd, packetIndex: pktIdx);
-        await transport.sendOutputReport(K743Constants.wirelessReportId, pkt);
-        final ack = await ackFuture;
+        final waiter = _arm3632Ack(cmd: cmd, packetIndex: pktIdx);
+        Uint8List? ack;
+        try {
+          await transport.sendOutputReport(K743Constants.wirelessReportId, pkt);
+          ack = await waiter.future;
+        } catch (_) {
+          await waiter.cancel();
+          rethrow;
+        }
         if (ack != null && (ack[2] & 0x80) == 0) {
           acked = true;
           break;
@@ -299,22 +334,16 @@ class K743Protocol {
     }
   }
 
-  Future<Uint8List?> _waitFor3632Ack({
-    required int cmd,
-    required int packetIndex,
-  }) async {
-    try {
-      return await transport.inputReports
-          .where((r) =>
-              r.length >= K743Constants.wirelessReportLength &&
-              r[0] == K743Constants.wirelessReportId &&
-              r[1] == (cmd & 0xFF) &&
-              ((r[2] & 0x80) != 0 || r[3] == (packetIndex & 0xFF)))
-          .first
-          .timeout(wirelessAckTimeout);
-    } on TimeoutException {
-      return null;
-    }
+  _AckWaiter _arm3632Ack({required int cmd, required int packetIndex}) {
+    return _AckWaiter(
+      transport.inputReports,
+      (r) =>
+          r.length >= K743Constants.wirelessReportLength &&
+          r[0] == K743Constants.wirelessReportId &&
+          r[1] == (cmd & 0xFF) &&
+          ((r[2] & 0x80) != 0 || r[3] == (packetIndex & 0xFF)),
+      wirelessAckTimeout,
+    );
   }
 
   Future<Uint8List> _read3632({
@@ -330,7 +359,7 @@ class K743Protocol {
     );
 
     Object? lastError;
-    for (var attempt = 0; attempt < 2; attempt++) {
+    for (var attempt = 0; attempt < 3; attempt++) {
       final out = Uint8List(length);
       final seen = <int>{};
       int? expectedTotal;
@@ -351,45 +380,66 @@ class K743Protocol {
         });
       }
 
-      sub = transport.inputReports.listen((r) {
-        if (r.length < K743Constants.wirelessReportLength ||
-            r[0] != K743Constants.wirelessReportId ||
-            r[1] != (readCmd & 0xFF)) {
-          return;
-        }
-        if ((r[2] & 0x80) != 0) {
+      sub = transport.inputReports.listen(
+        (r) {
+          if (r.length < K743Constants.wirelessReportLength ||
+              r[0] != K743Constants.wirelessReportId ||
+              r[1] != (readCmd & 0xFF)) {
+            return;
+          }
+          if ((r[2] & 0x80) != 0) {
+            timer?.cancel();
+            if (!completer.isCompleted) {
+              completer.completeError(
+                StateError(
+                  '2.4G device reported NACK/CRC error (cmd=0x${readCmd.toRadixString(16).toUpperCase()})',
+                ),
+              );
+            }
+            return;
+          }
+
+          final totalPkts = r[2] & 0x7F;
+          final pktIdx = r[3];
+          final chunkLen = (r[4] & 0x0F).clamp(
+            0,
+            K743Constants.wirelessChunkMax,
+          );
+          expectedTotal ??= totalPkts;
+
+          if (!seen.contains(pktIdx)) {
+            seen.add(pktIdx);
+            final dstStart = pktIdx * K743Constants.wirelessChunkMax;
+            for (var k = 0; k < chunkLen && dstStart + k < length; k++) {
+              out[dstStart + k] = r[5 + k];
+            }
+          }
+
+          armTimer();
+          if (expectedTotal == 0 || seen.length >= expectedTotal!) {
+            timer?.cancel();
+            if (!completer.isCompleted) {
+              completer.complete(out);
+            }
+          }
+        },
+        onError: (Object err, StackTrace st) {
+          timer?.cancel();
+          if (!completer.isCompleted) {
+            completer.completeError(err, st);
+          }
+        },
+        onDone: () {
           timer?.cancel();
           if (!completer.isCompleted) {
             completer.completeError(
               StateError(
-                '2.4G device reported NACK/CRC error (cmd=0x${readCmd.toRadixString(16).toUpperCase()})',
+                'HID input stream closed during 2.4G read (cmd=0x${readCmd.toRadixString(16).toUpperCase()})',
               ),
             );
           }
-          return;
-        }
-
-        final totalPkts = r[2] & 0x7F;
-        final pktIdx = r[3];
-        final chunkLen = (r[4] & 0x0F).clamp(0, K743Constants.wirelessChunkMax);
-        expectedTotal ??= totalPkts;
-
-        if (!seen.contains(pktIdx)) {
-          seen.add(pktIdx);
-          final dstStart = pktIdx * K743Constants.wirelessChunkMax;
-          for (var k = 0; k < chunkLen && dstStart + k < length; k++) {
-            out[dstStart + k] = r[5 + k];
-          }
-        }
-
-        armTimer();
-        if (expectedTotal == 0 || seen.length >= expectedTotal!) {
-          timer?.cancel();
-          if (!completer.isCompleted) {
-            completer.complete(out);
-          }
-        }
-      });
+        },
+      );
 
       armTimer();
       try {
@@ -397,14 +447,12 @@ class K743Protocol {
           await Future<void>.delayed(const Duration(milliseconds: 15));
         }
         await transport.sendOutputReport(K743Constants.wirelessReportId, req);
-        final res = await completer.future;
-        await sub.cancel();
-        timer?.cancel();
-        return res;
+        return await completer.future;
       } catch (e) {
         lastError = e;
-        await sub.cancel();
+      } finally {
         timer?.cancel();
+        await sub.cancel();
       }
     }
     throw StateError('2.4G read failed after 3 attempts: $lastError');
@@ -428,11 +476,7 @@ class K743Protocol {
         length: 6,
       );
     }
-    return readData(
-      cmd: K743Constants.cmdPassword,
-      subCmd: 0x01,
-      length: 6,
-    );
+    return readData(cmd: K743Constants.cmdPassword, subCmd: 0x01, length: 6);
   }
 
   Future<bool> verifyPassword() async {
@@ -515,18 +559,10 @@ class K743Protocol {
   Future<void> setLedConfig(K743LedState state) async {
     final raw = state.toRawBuffer();
     if (transport.isWireless24g) {
-      await _write3632(
-        cmd: K743Constants.cmd3632Led,
-        subCmd: 0x00,
-        data: raw,
-      );
+      await _write3632(cmd: K743Constants.cmd3632Led, subCmd: 0x00, data: raw);
       return;
     }
-    await writeData(
-      cmd: K743Constants.cmdLed,
-      subCmd: 0x00,
-      data: raw,
-    );
+    await writeData(cmd: K743Constants.cmdLed, subCmd: 0x00, data: raw);
   }
 
   Future<Uint8List> getRgbTable() async {
@@ -546,7 +582,10 @@ class K743Protocol {
 
   Future<void> setRgbTable(Uint8List rgb420Or512) async {
     final buf = Uint8List(K743Constants.ledRgbTabLength);
-    final copyLen = rgb420Or512.length.clamp(0, K743Constants.ledRgbTabDataLength);
+    final copyLen = rgb420Or512.length.clamp(
+      0,
+      K743Constants.ledRgbTabDataLength,
+    );
     for (var i = 0; i < copyLen; i++) {
       buf[i] = rgb420Or512[i];
     }
@@ -560,11 +599,7 @@ class K743Protocol {
       );
       return;
     }
-    await writeData(
-      cmd: K743Constants.cmdLedRgbTab,
-      subCmd: 0x00,
-      data: buf,
-    );
+    await writeData(cmd: K743Constants.cmdLedRgbTab, subCmd: 0x00, data: buf);
   }
 
   /// Scales an 0xRRGGBB color by per-channel white-balance gains (0.0..1.0).
@@ -592,7 +627,12 @@ class K743Protocol {
     for (var m = 0; m < 20; m++) {
       for (var c = 0; c < 7; c++) {
         final raw = c < palette7.length ? palette7[c] : 0xFFFFFF;
-        final cal = calibrateRgb24(raw, rGain: rGain, gGain: gGain, bGain: bGain);
+        final cal = calibrateRgb24(
+          raw,
+          rGain: rGain,
+          gGain: gGain,
+          bGain: bGain,
+        );
         final off = (m * 7 + c) * 3;
         buf[off] = (cal >> 16) & 0xFF;
         buf[off + 1] = (cal >> 8) & 0xFF;
@@ -638,29 +678,34 @@ class K743Protocol {
       );
       return;
     }
-    await writeData(
-      cmd: K743Constants.cmdGameRgb,
-      subCmd: 0x00,
-      data: buf,
-    );
+    await writeData(cmd: K743Constants.cmdGameRgb, subCmd: 0x00, data: buf);
   }
 
   Future<Uint8List> getMatrixLayer(int layer) async {
     if (layer < 0 || layer >= K743Constants.layerCount) {
       throw ArgumentError.value(layer, 'layer');
     }
-    if (transport.isWireless24g) {
-      return _read3632(
-        readCmd: K743Constants.cmd3632Matrix | 0x40,
-        subCmd: layer,
-        length: K743Constants.matrixLayerLength,
+    final buf = transport.isWireless24g
+        ? await _read3632(
+            readCmd: K743Constants.cmd3632Matrix | 0x40,
+            subCmd: layer,
+            length: K743Constants.matrixLayerLength,
+          )
+        : await readData(
+            cmd: K743Constants.cmdMatrix,
+            subCmd: layer,
+            length: K743Constants.matrixLayerLength,
+          );
+    if (buf.length < K743Constants.matrixLayerLength ||
+        buf[508] != 0x00 ||
+        buf[509] != 0x00 ||
+        buf[510] != K743Constants.magicByte0 ||
+        buf[511] != K743Constants.magicByte1) {
+      throw StateError(
+        'GetMatrix layer $layer failed magic footer validation (00 00 5A A5)',
       );
     }
-    return readData(
-      cmd: K743Constants.cmdMatrix,
-      subCmd: layer,
-      length: K743Constants.matrixLayerLength,
-    );
+    return buf;
   }
 
   Future<void> setMatrixLayer(int layer, Uint8List layer512) async {
@@ -668,7 +713,10 @@ class K743Protocol {
       throw ArgumentError.value(layer, 'layer');
     }
     final buf = Uint8List(K743Constants.matrixLayerLength);
-    final copyLen = layer512.length.clamp(0, K743Constants.matrixLayerLength - 4);
+    final copyLen = layer512.length.clamp(
+      0,
+      K743Constants.matrixLayerLength - 4,
+    );
     for (var i = 0; i < copyLen; i++) {
       buf[i] = layer512[i];
     }
@@ -684,11 +732,7 @@ class K743Protocol {
       );
       return;
     }
-    await writeData(
-      cmd: K743Constants.cmdMatrix,
-      subCmd: layer,
-      data: buf,
-    );
+    await writeData(cmd: K743Constants.cmdMatrix, subCmd: layer, data: buf);
   }
 
   static int encodeStandardKey({required int hidUsage, int modifierMask = 0}) {
@@ -739,25 +783,17 @@ class K743Protocol {
     ]);
   }
 
-  Future<Uint8List?> _waitForAck({int? expectedChunkIdx}) async {
-    try {
-      return await transport.inputReports
-          .where((ack) {
-            if (ack.length < 5) return false;
-            if (ack[1] != K743Constants.inputAckCmd || ack[3] == 0) {
-              return false;
-            }
-            if (expectedChunkIdx != null &&
-                ack[4] != (expectedChunkIdx & 0xFF)) {
-              return false;
-            }
-            return true;
-          })
-          .first
-          .timeout(ackTimeout);
-    } on TimeoutException {
-      return null;
-    }
+  _AckWaiter _armAck({int? expectedChunkIdx}) {
+    return _AckWaiter(transport.inputReports, (ack) {
+      if (ack.length < 5) return false;
+      if (ack[1] != K743Constants.inputAckCmd || ack[3] == 0) {
+        return false;
+      }
+      if (expectedChunkIdx != null && ack[4] != (expectedChunkIdx & 0xFF)) {
+        return false;
+      }
+      return true;
+    }, ackTimeout);
   }
 
   /// Streams 1..80 Big-Endian RGB565 frames (240x135) via 0x0D + 0x0C with ACK handshakes.
@@ -765,7 +801,8 @@ class K743Protocol {
     List<Uint8List> framesRgb565Be, {
     required int delayMs,
     int gifIndex = 0,
-    void Function(int sentChunks, int totalChunks, int currentFrame)? onProgress,
+    void Function(int sentChunks, int totalChunks, int currentFrame)?
+    onProgress,
     CancelToken? cancelToken,
   }) async {
     if (transport.isWireless24g) {
@@ -797,22 +834,30 @@ class K743Protocol {
     var started = false;
     for (var attempt = 0; attempt < 2; attempt++) {
       if (cancelToken?.isCancelled ?? false) return false;
-      final ackFuture = _waitForAck();
-      await writeData(
-        cmd: K743Constants.cmdGifParam,
-        subCmd: 0x00,
-        data: startPayload,
-      );
-      final ack = await ackFuture;
+      final waiter = _armAck();
+      Uint8List? ack;
+      try {
+        await writeData(
+          cmd: K743Constants.cmdGifParam,
+          subCmd: 0x00,
+          data: startPayload,
+        );
+        ack = await waiter.future;
+      } catch (_) {
+        await waiter.cancel();
+        rethrow;
+      }
       if (ack != null) {
         started = true;
         break;
       }
-      await Future<void>.delayed(
-        ioDelay == Duration.zero
-            ? Duration.zero
-            : const Duration(milliseconds: 200),
-      );
+      if (attempt < 1) {
+        await Future<void>.delayed(
+          ioDelay == Duration.zero
+              ? Duration.zero
+              : const Duration(milliseconds: 200),
+        );
+      }
     }
     if (!started) {
       throw StateError('SetGIFParam start ACK timed out');
@@ -843,8 +888,10 @@ class K743Protocol {
         }
 
         final start = chunkIdx * K743Constants.featurePayloadMax;
-        final end = (start + K743Constants.featurePayloadMax)
-            .clamp(0, frameBytes.length);
+        final end = (start + K743Constants.featurePayloadMax).clamp(
+          0,
+          frameBytes.length,
+        );
         final chunk = frameBytes.sublist(start, end);
 
         final pkt = buildFeaturePacket(
@@ -858,18 +905,26 @@ class K743Protocol {
 
         var chunkAcked = false;
         for (var retry = 0; retry < 3; retry++) {
-          final ackFuture = _waitForAck(expectedChunkIdx: chunkIdx);
-          await _sendWithRetry(pkt);
-          final ack = await ackFuture;
+          final waiter = _armAck(expectedChunkIdx: chunkIdx);
+          Uint8List? ack;
+          try {
+            await _sendWithRetry(pkt);
+            ack = await waiter.future;
+          } catch (_) {
+            await waiter.cancel();
+            rethrow;
+          }
           if (ack != null) {
             chunkAcked = true;
             break;
           }
-          await Future<void>.delayed(
-            ioDelay == Duration.zero
-                ? Duration.zero
-                : const Duration(milliseconds: 25),
-          );
+          if (retry < 2) {
+            await Future<void>.delayed(
+              ioDelay == Duration.zero
+                  ? Duration.zero
+                  : const Duration(milliseconds: 25),
+            );
+          }
         }
 
         if (!chunkAcked) {
@@ -914,5 +969,50 @@ class K743Protocol {
       subCmd: 0x00,
       data: Uint8List.fromList([0x00]),
     );
+  }
+}
+
+/// Cancellable stream listener with timeout for awaiting HID ACK packets.
+///
+/// Ensures no timers or stream subscriptions leak if the preceding send throws
+/// or if the input report stream closes unexpectedly on disconnect.
+class _AckWaiter {
+  _AckWaiter(
+    Stream<Uint8List> stream,
+    bool Function(Uint8List) predicate,
+    Duration timeout,
+  ) {
+    _timer = Timer(timeout, () => _finish(null));
+    _sub = stream.listen(
+      (event) {
+        if (predicate(event)) {
+          _finish(event);
+        }
+      },
+      onError: (Object _) => _finish(null),
+      onDone: () => _finish(null),
+    );
+  }
+
+  final Completer<Uint8List?> _completer = Completer<Uint8List?>();
+  late final StreamSubscription<Uint8List> _sub;
+  late final Timer _timer;
+
+  Future<Uint8List?> get future => _completer.future;
+
+  void _finish(Uint8List? value) {
+    _timer.cancel();
+    unawaited(_sub.cancel());
+    if (!_completer.isCompleted) {
+      _completer.complete(value);
+    }
+  }
+
+  Future<void> cancel() async {
+    _timer.cancel();
+    await _sub.cancel();
+    if (!_completer.isCompleted) {
+      _completer.complete(null);
+    }
   }
 }

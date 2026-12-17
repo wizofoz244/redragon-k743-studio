@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+
 import 'package:flutter/painting.dart';
+
 import 'k743_constants.dart';
 
 class EncodedTftFrame {
@@ -19,13 +21,9 @@ class EncodedTftFrame {
 class Rgb565Encoder {
   Rgb565Encoder._();
 
-  /// Encodes row-major RGBA8888 pixels into Big-Endian RGB565 bytes.
-  /// Matches OemDrv.exe CBurnScreenDlg encoder (0x49a1e5..0x49a218).
-  static Uint8List encodeRgbaToRgb565Be(
-    Uint8List rgba,
-    int width,
-    int height,
-  ) {
+  /// Encodes row-major RGBA8888 pixels into Big-Endian RGB565 bytes
+  /// for the 240x135 TFT display.
+  static Uint8List encodeRgbaToRgb565Be(Uint8List rgba, int width, int height) {
     final pixelCount = width * height;
     if (rgba.length < pixelCount * 4) {
       throw ArgumentError(
@@ -153,8 +151,9 @@ class Rgb565Encoder {
     final picture = recorder.endRecording();
     final rendered = await picture.toImage(targetWidth, targetHeight);
     try {
-      final byteData =
-          await rendered.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final byteData = await rendered.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      );
       if (byteData == null) {
         throw StateError('Failed to rasterize frame RGBA bytes');
       }

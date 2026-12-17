@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
+
 import '../../protocol/k743_constants.dart';
 import '../../state/studio_controller.dart';
 
@@ -17,6 +19,8 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
   Timer? _animTimer;
   Timer? _clockTimer;
   int _previewIndex = 0;
+  int _activeTimerDelayMs = -1;
+  int _activeFrameCount = -1;
   ui.Image? _previewImage;
   Uint8List? _lastRgbaIdentity;
   DateTime _now = DateTime.now();
@@ -25,11 +29,24 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
   void initState() {
     super.initState();
     widget.controller.addListener(_onControllerChanged);
-    _restartAnimationTimer();
+    _syncAnimationTimer();
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
     _decodePreviewFrame();
+  }
+
+  @override
+  void didUpdateWidget(covariant ScreenStudioTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+      _activeTimerDelayMs = -1;
+      _activeFrameCount = -1;
+      _syncAnimationTimer();
+      _decodePreviewFrame();
+    }
   }
 
   @override
@@ -42,13 +59,26 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
   }
 
   void _onControllerChanged() {
-    _restartAnimationTimer();
+    _syncAnimationTimer();
     _decodePreviewFrame();
   }
 
-  void _restartAnimationTimer() {
+  void _syncAnimationTimer() {
+    final delay = widget.controller.frameDelayMs.clamp(
+      StudioController.minFrameDelayMs,
+      StudioController.maxFrameDelayMs,
+    );
+    final frameCount = widget.controller.trimmedFrames.length;
+    if (delay == _activeTimerDelayMs && frameCount == _activeFrameCount) {
+      return;
+    }
+    _activeTimerDelayMs = delay;
+    _activeFrameCount = frameCount;
     _animTimer?.cancel();
-    final delay = widget.controller.frameDelayMs.clamp(20, 2000);
+    if (frameCount <= 1) {
+      _animTimer = null;
+      return;
+    }
     _animTimer = Timer.periodic(Duration(milliseconds: delay), (_) {
       final frames = widget.controller.trimmedFrames;
       if (frames.length <= 1 || !mounted) return;
@@ -172,7 +202,9 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
                       runSpacing: 10,
                       children: [
                         FilledButton.icon(
-                          onPressed: c.uploadingScreen ? null : c.pickAndDecodeImage,
+                          onPressed: c.uploadingScreen
+                              ? null
+                              : c.pickAndDecodeImage,
                           icon: const Icon(Icons.upload_file),
                           label: const Text('Import PNG / JPG / GIF'),
                         ),
@@ -222,20 +254,25 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
                             color: const Color(0xFF1A2636),
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(
-                              color: const Color(0xFF26C6DA).withValues(alpha: 0.45),
+                              color: const Color(0xFF26C6DA)
+                                  .withValues(alpha: 0.45),
                             ),
                           ),
                           child: const Text(
                             'TFT image/GIF upload requires Wired USB-C mode (PID 0x019D). Clock Sync (cmd 0x0B), Lighting, Keymaps, and Settings all work over 2.4GHz.',
-                            style: TextStyle(fontSize: 12, color: Colors.white70),
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.white70,
+                            ),
                           ),
                         ),
                       ],
                       SizedBox(
                         width: double.infinity,
                         child: FilledButton.icon(
-                          onPressed: c.isConnected &&
-                                  !c.busy &&
+                          onPressed:
+                              c.isConnected &&
+                                  !c.isIoBusy &&
                                   c.supportsTftUpload
                               ? c.uploadScreenFrames
                               : null,
@@ -303,10 +340,16 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
                           'Frame Delay: ${c.frameDelayMs} ms (${(1000 / c.frameDelayMs).toStringAsFixed(1)} FPS)',
                         ),
                         Slider(
-                          value: c.frameDelayMs.toDouble(),
-                          min: 30,
-                          max: 500,
-                          divisions: 47,
+                          key: const ValueKey('tft_frame_delay_slider'),
+                          value: c.frameDelayMs
+                              .clamp(
+                                StudioController.minFrameDelayMs,
+                                StudioController.maxFrameDelayMs,
+                              )
+                              .toDouble(),
+                          min: StudioController.minFrameDelayMs.toDouble(),
+                          max: StudioController.maxFrameDelayMs.toDouble(),
+                          divisions: 97,
                           onChanged: (v) =>
                               c.updateScreenCrop(frameDelayMs: v.round()),
                         ),
@@ -341,7 +384,10 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
                       children: [
                         Row(
                           children: [
-                            const Icon(Icons.schedule, color: Color(0xFF4DD0E1)),
+                            const Icon(
+                              Icons.schedule,
+                              color: Color(0xFF4DD0E1),
+                            ),
                             const SizedBox(width: 8),
                             const Expanded(
                               child: Text(
@@ -376,8 +422,9 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
                         SizedBox(
                           width: double.infinity,
                           child: FilledButton.tonalIcon(
-                            onPressed:
-                                c.isConnected && !c.busy ? c.syncClockNow : null,
+                            onPressed: c.isConnected && !c.isIoBusy
+                                ? c.syncClockNow
+                                : null,
                             icon: const Icon(Icons.sync),
                             label: const Text('Sync Clock Now (cmd 0x0B)'),
                           ),

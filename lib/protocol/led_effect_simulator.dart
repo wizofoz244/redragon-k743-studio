@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+
 import 'k743_layout.dart';
 import 'k743_protocol.dart';
 
@@ -25,8 +26,7 @@ class LedEffectSimulator {
     K743CustomPattern(
       id: customKeyframesId,
       name: 'My Keyframes (Custom)',
-      description:
-          'Build your own animation using the Per-Key Painter above: capture frames, edit them, and stream with optional smooth blending.',
+      description: 'Build your own animation using the Per-Key Painter above: capture frames, edit them, and stream with optional smooth blending.',
     ),
     K743CustomPattern(
       id: 'diagonalWave',
@@ -69,7 +69,8 @@ class LedEffectSimulator {
       switch (patternId) {
         case 'rainbowSpiral':
           final angle = math.atan2(ny - 0.5, nx - 0.5);
-          final deg = (((angle / math.pi) * 180 + timeSeconds * 75) % 360 + 360) % 360;
+          final deg =
+              (((angle / math.pi) * 180 + timeSeconds * 75) % 360 + 360) % 360;
           rgb = _hsvToRgb24(deg, 1.0, 1.0);
           break;
         case 'breathingGradient':
@@ -264,8 +265,13 @@ class LedEffectSimulator {
       case 4: // Flash Away
         final rowMatch = (ny - ty).abs() < 0.08;
         final beamX = (triggerAge * 1.6) % 1.2;
-        final dx = math.min((nx - (tx + beamX)).abs(), (nx - (tx - beamX)).abs());
-        final glow = rowMatch ? math.exp(-dx * 12.0) * math.exp(-triggerAge * 1.4) : 0.0;
+        final dx = math.min(
+          (nx - (tx + beamX)).abs(),
+          (nx - (tx - beamX)).abs(),
+        );
+        final glow = rowMatch
+            ? math.exp(-dx * 12.0) * math.exp(-triggerAge * 1.4)
+            : 0.0;
         final c = isRainbow
             ? _hsvToRgb24((nx * 360 + t * 80) % 360, 1.0, 1.0)
             : baseColor;
@@ -294,7 +300,9 @@ class LedEffectSimulator {
 
       case 8: // Stars Twinkle
         final hash = ((keyIndex * 1103515245 + 12345) & 0xFFFF) / 65535.0;
-        final v = math.pow((math.sin(t * 3.5 + hash * 20.0) * 0.5 + 0.5), 3).toDouble();
+        final v = math
+            .pow((math.sin(t * 3.5 + hash * 20.0) * 0.5 + 0.5), 3)
+            .toDouble();
         final c = isRainbow
             ? _hsvToRgb24((hash * 360 + t * 50) % 360, 1.0, 1.0)
             : baseColor;
