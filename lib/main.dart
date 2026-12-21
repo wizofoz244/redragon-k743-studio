@@ -51,8 +51,10 @@ class _K743StudioAppState extends State<K743StudioApp> {
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color(0xFFE53935),
           brightness: Brightness.dark,
-          primary: const Color(0xFFE53935),
+          primary: const Color(0xFFFF8A80),
+          onPrimary: const Color(0xFF3B0807),
           secondary: const Color(0xFF26C6DA),
+          onSecondary: const Color(0xFF00363D),
           surface: const Color(0xFF161B22),
         ),
         cardTheme: CardThemeData(
@@ -111,7 +113,7 @@ class _StudioShellState extends State<StudioShell> {
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFE53935),
+                    color: const Color(0xFFC62828),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: const Text(
@@ -218,7 +220,11 @@ class _StudioShellState extends State<StudioShell> {
           ),
           body: Column(
             children: [
-              if (c.busy) const LinearProgressIndicator(minHeight: 2),
+              if (c.busy)
+                const LinearProgressIndicator(
+                  minHeight: 2,
+                  semanticsLabel: 'Communicating with keyboard',
+                ),
               if (c.errorMessage != null || c.statusMessage != null)
                 _BannerStrip(
                   isError: c.errorMessage != null,
@@ -324,35 +330,41 @@ class _ConnectionChip extends StatelessWidget {
               ? 'Simulator'
               : (controller.isWireless24g ? '2.4G Wireless' : 'USB-C Wired'));
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withValues(alpha: 0.45)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: color,
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      label: 'Connection status: $text',
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: color.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: color,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -372,36 +384,35 @@ class _BannerStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final bg = isError ? const Color(0xFF4A1818) : const Color(0xFF14352B);
     final fg = isError ? const Color(0xFFFFCDD2) : const Color(0xFFB2DFDB);
-    return Container(
-      width: double.infinity,
-      color: bg,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      child: Row(
-        children: [
-          Icon(
-            isError ? Icons.error_outline : Icons.check_circle_outline,
-            size: 16,
-            color: fg,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              message,
-              style: TextStyle(fontSize: 12.5, color: fg),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      label: isError ? 'Error: $message' : 'Status: $message',
+      child: Container(
+        width: double.infinity,
+        color: bg,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Row(
+          children: [
+            ExcludeSemantics(
+              child: Icon(
+                isError ? Icons.error_outline : Icons.check_circle_outline,
+                size: 16,
+                color: fg,
+              ),
             ),
-          ),
-          IconButton(
-            key: const ValueKey('banner_dismiss_button'),
-            tooltip: 'Dismiss',
-            onPressed: onDismiss,
-            visualDensity: VisualDensity.compact,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-            icon: Icon(Icons.close, size: 16, color: fg),
-          ),
-        ],
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(message, style: TextStyle(fontSize: 12.5, color: fg)),
+            ),
+            IconButton(
+              key: const ValueKey('banner_dismiss_button'),
+              tooltip: 'Dismiss',
+              onPressed: onDismiss,
+              icon: Icon(Icons.close, size: 18, color: fg),
+            ),
+          ],
+        ),
       ),
     );
   }

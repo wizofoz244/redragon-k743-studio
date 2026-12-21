@@ -21,19 +21,33 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
   int _previewIndex = 0;
   int _activeTimerDelayMs = -1;
   int _activeFrameCount = -1;
+  bool _activeTimerPlaying = false;
+  bool _previewPlaying = true;
+  bool _didInitMotionPref = false;
   ui.Image? _previewImage;
   Uint8List? _lastRgbaIdentity;
-  DateTime _now = DateTime.now();
+  final ValueNotifier<DateTime> _clockNotifier = ValueNotifier<DateTime>(
+    DateTime.now(),
+  );
 
   @override
   void initState() {
     super.initState();
     widget.controller.addListener(_onControllerChanged);
-    _syncAnimationTimer();
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
+      if (mounted) _clockNotifier.value = DateTime.now();
     });
     _decodePreviewFrame();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_didInitMotionPref) {
+      _didInitMotionPref = true;
+      _previewPlaying = !MediaQuery.disableAnimationsOf(context);
+      _syncAnimationTimer();
+    }
   }
 
   @override
@@ -54,6 +68,7 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
     widget.controller.removeListener(_onControllerChanged);
     _animTimer?.cancel();
     _clockTimer?.cancel();
+    _clockNotifier.dispose();
     _previewImage?.dispose();
     super.dispose();
   }
@@ -69,19 +84,22 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
       StudioController.maxFrameDelayMs,
     );
     final frameCount = widget.controller.trimmedFrames.length;
-    if (delay == _activeTimerDelayMs && frameCount == _activeFrameCount) {
+    if (delay == _activeTimerDelayMs &&
+        frameCount == _activeFrameCount &&
+        _previewPlaying == _activeTimerPlaying) {
       return;
     }
     _activeTimerDelayMs = delay;
     _activeFrameCount = frameCount;
+    _activeTimerPlaying = _previewPlaying;
     _animTimer?.cancel();
-    if (frameCount <= 1) {
+    if (frameCount <= 1 || !_previewPlaying) {
       _animTimer = null;
       return;
     }
     _animTimer = Timer.periodic(Duration(milliseconds: delay), (_) {
       final frames = widget.controller.trimmedFrames;
-      if (frames.length <= 1 || !mounted) return;
+      if (frames.length <= 1 || !mounted || !_previewPlaying) return;
       setState(() {
         _previewIndex = (_previewIndex + 1) % frames.length;
       });
@@ -120,6 +138,9 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
     final allFrames = c.encodedFrames;
     final trimmed = c.trimmedFrames;
     final totalBytes = trimmed.length * K743Constants.screenFrameBytes;
+    final activeFrameNum = trimmed.isEmpty
+        ? 0
+        : (_previewIndex % trimmed.length) + 1;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
@@ -127,27 +148,52 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
         spacing: 20,
         runSpacing: 20,
         children: [
-          SizedBox(
-            width: 440,
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
             child: Card(
               child: Padding(
                 padding: const EdgeInsets.all(18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        const Icon(Icons.tv, color: Color(0xFFE53935)),
-                        const SizedBox(width: 8),
-                        const Expanded(
-                          child: Text(
-                            'TFT Preview (240 x 135 · RGB565 BE)',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.tv, color: Color(0xFFE53935)),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Semantics(
+                                header: true,
+                                child: const Text(
+                                  'TFT Preview (240 x 135 · RGB565 BE)',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
+                          ],
                         ),
+                        if (trimmed.length > 1)
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              setState(() {
+                                _previewPlaying = !_previewPlaying;
+                                _syncAnimationTimer();
+                              });
+                            },
+                            icon: Icon(
+                              _previewPlaying ? Icons.pause : Icons.play_arrow,
+                              size: 18,
+                            ),
+                            label: Text(_previewPlaying ? 'Pause' : 'Play'),
+                          ),
                       ],
                     ),
                     const SizedBox(height: 14),
@@ -170,18 +216,28 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
                         ),
                         child: Column(
                           children: [
-                            SizedBox(
-                              width: 320,
-                              height: 180,
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(6),
-                                child: _previewImage == null
-                                    ? const ColoredBox(color: Colors.black)
-                                    : RawImage(
-                                        image: _previewImage,
-                                        fit: BoxFit.fill,
-                                        filterQuality: FilterQuality.none,
-                                      ),
+                            Semantics(
+                              image: true,
+                              label:
+                                  'TFT screen preview: ${c.sourceImageName}, frame $activeFrameNum of ${trimmed.length}',
+                              excludeSemantics: true,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 320,
+                                ),
+                                child: AspectRatio(
+                                  aspectRatio: 16 / 9,
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: _previewImage == null
+                                        ? const ColoredBox(color: Colors.black)
+                                        : RawImage(
+                                            image: _previewImage,
+                                            fit: BoxFit.fill,
+                                            filterQuality: FilterQuality.none,
+                                          ),
+                                  ),
+                                ),
                               ),
                             ),
                             const SizedBox(height: 8),
@@ -227,6 +283,10 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
                       LinearProgressIndicator(
                         value: c.uploadTotalChunks > 0
                             ? c.uploadSentChunks / c.uploadTotalChunks
+                            : null,
+                        semanticsLabel: 'Uploading TFT animation',
+                        semanticsValue: c.uploadTotalChunks > 0
+                            ? '${((c.uploadSentChunks / c.uploadTotalChunks) * 100).round()}%'
                             : null,
                       ),
                       const SizedBox(height: 8),
@@ -286,8 +346,8 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
               ),
             ),
           ),
-          SizedBox(
-            width: 440,
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
             child: Column(
               children: [
                 Card(
@@ -296,11 +356,14 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Crop, Timing & Frame Trimmer',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
+                        Semantics(
+                          header: true,
+                          child: const Text(
+                            'Crop, Timing & Frame Trimmer',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -329,45 +392,59 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
                         ),
                         const SizedBox(height: 12),
                         Text('Zoom: ${c.zoom.toStringAsFixed(2)}x'),
-                        Slider(
-                          value: c.zoom,
-                          min: 0.5,
-                          max: 2.5,
-                          divisions: 20,
-                          onChanged: (v) => c.updateScreenCrop(zoom: v),
+                        Semantics(
+                          label: 'Zoom',
+                          child: Slider(
+                            value: c.zoom,
+                            min: 0.5,
+                            max: 2.5,
+                            divisions: 20,
+                            semanticFormatterCallback: (v) =>
+                                '${v.toStringAsFixed(2)}x',
+                            onChanged: (v) => c.updateScreenCrop(zoom: v),
+                          ),
                         ),
                         Text(
                           'Frame Delay: ${c.frameDelayMs} ms (${(1000 / c.frameDelayMs).toStringAsFixed(1)} FPS)',
                         ),
-                        Slider(
-                          key: const ValueKey('tft_frame_delay_slider'),
-                          value: c.frameDelayMs
-                              .clamp(
-                                StudioController.minFrameDelayMs,
-                                StudioController.maxFrameDelayMs,
-                              )
-                              .toDouble(),
-                          min: StudioController.minFrameDelayMs.toDouble(),
-                          max: StudioController.maxFrameDelayMs.toDouble(),
-                          divisions: 97,
-                          onChanged: (v) =>
-                              c.updateScreenCrop(frameDelayMs: v.round()),
+                        Semantics(
+                          label: 'Frame Delay',
+                          child: Slider(
+                            key: const ValueKey('tft_frame_delay_slider'),
+                            value: c.frameDelayMs
+                                .clamp(
+                                  StudioController.minFrameDelayMs,
+                                  StudioController.maxFrameDelayMs,
+                                )
+                                .toDouble(),
+                            min: StudioController.minFrameDelayMs.toDouble(),
+                            max: StudioController.maxFrameDelayMs.toDouble(),
+                            divisions: 97,
+                            semanticFormatterCallback: (v) =>
+                                '${v.round()} milliseconds',
+                            onChanged: (v) =>
+                                c.updateScreenCrop(frameDelayMs: v.round()),
+                          ),
                         ),
                         if (allFrames.length > 1) ...[
                           Text(
                             'Frame Range: ${c.frameStart + 1} .. ${c.frameEnd + 1} (max ${K743Constants.screenMaxFrames})',
                           ),
-                          RangeSlider(
-                            values: RangeValues(
-                              c.frameStart.toDouble(),
-                              c.frameEnd.toDouble(),
-                            ),
-                            min: 0,
-                            max: (allFrames.length - 1).toDouble(),
-                            divisions: allFrames.length - 1,
-                            onChanged: (rv) => c.updateScreenCrop(
-                              frameStart: rv.start.round(),
-                              frameEnd: rv.end.round(),
+                          Semantics(
+                            label:
+                                'Frame Range, frame ${c.frameStart + 1} to ${c.frameEnd + 1}',
+                            child: RangeSlider(
+                              values: RangeValues(
+                                c.frameStart.toDouble(),
+                                c.frameEnd.toDouble(),
+                              ),
+                              min: 0,
+                              max: (allFrames.length - 1).toDouble(),
+                              divisions: allFrames.length - 1,
+                              onChanged: (rv) => c.updateScreenCrop(
+                                frameStart: rv.start.round(),
+                                frameEnd: rv.end.round(),
+                              ),
                             ),
                           ),
                         ],
@@ -389,23 +466,29 @@ class _ScreenStudioTabState extends State<ScreenStudioTab> {
                               color: Color(0xFF4DD0E1),
                             ),
                             const SizedBox(width: 8),
-                            const Expanded(
-                              child: Text(
-                                'TFT Clock & Date Sync',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
+                            Expanded(
+                              child: Semantics(
+                                header: true,
+                                child: const Text(
+                                  'TFT Clock & Date Sync',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                             ),
                           ],
                         ),
                         const SizedBox(height: 10),
-                        Text(
-                          'Local Time: ${_formatDateTime(_now)}',
-                          style: const TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 14,
+                        ValueListenableBuilder<DateTime>(
+                          valueListenable: _clockNotifier,
+                          builder: (context, now, _) => Text(
+                            'Local Time: ${_formatDateTime(now)}',
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 14,
+                            ),
                           ),
                         ),
                         if (c.lastClockSync != null) ...[

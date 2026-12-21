@@ -17,8 +17,8 @@ class SettingsTab extends StatelessWidget {
         spacing: 20,
         runSpacing: 20,
         children: [
-          SizedBox(
-            width: 460,
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
             child: Card(
               child: Padding(
                 padding: const EdgeInsets.all(18),
@@ -29,12 +29,15 @@ class SettingsTab extends StatelessWidget {
                       children: [
                         const Icon(Icons.tune, color: Color(0xFF4DD0E1)),
                         const SizedBox(width: 8),
-                        const Expanded(
-                          child: Text(
-                            'Power & Switch Timing',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
+                        Expanded(
+                          child: Semantics(
+                            header: true,
+                            child: const Text(
+                              'Power & Switch Timing',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ),
@@ -58,23 +61,32 @@ class SettingsTab extends StatelessWidget {
                     ),
                     const SizedBox(height: 18),
                     Text('Key Debounce Level: ${led.debounceLevel}'),
-                    Slider(
-                      value: led.debounceLevel.toDouble().clamp(0, 4),
-                      min: 0,
-                      max: 4,
-                      divisions: 4,
-                      onChanged: (v) =>
-                          controller.updateLedDraft(debounceLevel: v.round()),
+                    Semantics(
+                      label: 'Key Debounce Level',
+                      child: Slider(
+                        value: led.debounceLevel.toDouble().clamp(0, 4),
+                        min: 0,
+                        max: 4,
+                        divisions: 4,
+                        semanticFormatterCallback: (v) =>
+                            'Level ${v.round()} of 4',
+                        onChanged: (v) =>
+                            controller.updateLedDraft(debounceLevel: v.round()),
+                      ),
                     ),
                     const SizedBox(height: 8),
                     Text('Tap Delay: ${led.tapDelay}'),
-                    Slider(
-                      value: led.tapDelay.toDouble().clamp(0, 50),
-                      min: 0,
-                      max: 50,
-                      divisions: 50,
-                      onChanged: (v) =>
-                          controller.updateLedDraft(tapDelay: v.round()),
+                    Semantics(
+                      label: 'Tap Delay',
+                      child: Slider(
+                        value: led.tapDelay.toDouble().clamp(0, 50),
+                        min: 0,
+                        max: 50,
+                        divisions: 50,
+                        semanticFormatterCallback: (v) => '${v.round()}',
+                        onChanged: (v) =>
+                            controller.updateLedDraft(tapDelay: v.round()),
+                      ),
                     ),
                     const SizedBox(height: 14),
                     Wrap(
@@ -104,8 +116,8 @@ class SettingsTab extends StatelessWidget {
               ),
             ),
           ),
-          SizedBox(
-            width: 420,
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
             child: Card(
               child: Padding(
                 padding: const EdgeInsets.all(18),
@@ -116,12 +128,15 @@ class SettingsTab extends StatelessWidget {
                       children: [
                         const Icon(Icons.info_outline, color: Colors.amber),
                         const SizedBox(width: 8),
-                        const Expanded(
-                          child: Text(
-                            'Device Identity & Reset',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
+                        Expanded(
+                          child: Semantics(
+                            header: true,
+                            child: const Text(
+                              'Device Identity & Reset',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ),
@@ -177,24 +192,30 @@ class SettingsTab extends StatelessWidget {
               ),
             ),
           ),
-          SizedBox(
-            width: 460,
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
             child: Card(
               child: Padding(
                 padding: const EdgeInsets.all(18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Row(
+                    Row(
                       children: [
-                        Icon(Icons.gavel_outlined, color: Color(0xFF4DD0E1)),
-                        SizedBox(width: 8),
+                        const Icon(
+                          Icons.gavel_outlined,
+                          color: Color(0xFF4DD0E1),
+                        ),
+                        const SizedBox(width: 8),
                         Expanded(
-                          child: Text(
-                            'About, Disclaimer & Open-Source Licenses',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
+                          child: Semantics(
+                            header: true,
+                            child: const Text(
+                              'About, Disclaimer & Open-Source Licenses',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ),
@@ -237,14 +258,16 @@ class SettingsTab extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 130,
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 110, maxWidth: 140),
             child: Text(
               k,
               style: const TextStyle(color: Colors.white60, fontSize: 13),
             ),
           ),
+          const SizedBox(width: 8),
           Expanded(
             child: Text(
               v,
@@ -273,6 +296,7 @@ class SettingsTab extends StatelessWidget {
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFFB71C1C),
+              foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('Reset Device'),

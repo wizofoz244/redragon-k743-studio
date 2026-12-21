@@ -37,9 +37,12 @@ class _PacketInspectorTabState extends State<PacketInspectorTab> {
             runSpacing: 10,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Text(
-                'Live HID Packet Inspector',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              Semantics(
+                header: true,
+                child: const Text(
+                  'Live HID Packet Inspector',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
               ),
               SegmentedButton<String>(
                 segments: const [
@@ -119,7 +122,7 @@ class _PacketInspectorTabState extends State<PacketInspectorTab> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Container(
-                                width: 68,
+                                constraints: const BoxConstraints(minWidth: 68),
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 6,
                                   vertical: 2,

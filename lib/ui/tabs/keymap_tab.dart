@@ -74,6 +74,7 @@ class _KeymapTabState extends State<KeymapTab> {
             width: double.infinity,
             height: 300,
             child: KeyboardCanvas(
+              semanticLabel: 'Interactive keyboard keymap',
               selectedKeyNum: selectedKey.keyNum,
               onKeyTap: (k) => c.selectKey(k.keyNum),
               subtitleForKey: (k) {
@@ -92,11 +93,14 @@ class _KeymapTabState extends State<KeymapTab> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Key Inspector · K${selectedKey.keyNum} "${selectedKey.label}" (Matrix #${selectedKey.matrixIndex})',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      'Key Inspector · K${selectedKey.keyNum} "${selectedKey.label}" (Matrix #${selectedKey.matrixIndex})',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -129,25 +133,30 @@ class _KeymapTabState extends State<KeymapTab> {
                     children: [
                       SizedBox(
                         width: 220,
-                        child: DropdownButton<int>(
-                          isExpanded: true,
-                          value: _selectedOptionIdx,
-                          items: [
-                            for (
-                              var i = 0;
-                              i < K743Layout.commonBindings.length;
-                              i++
-                            )
-                              DropdownMenuItem(
-                                value: i,
-                                child: Text(K743Layout.commonBindings[i].label),
-                              ),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) {
-                              setState(() => _selectedOptionIdx = v);
-                            }
-                          },
+                        child: Semantics(
+                          label: 'Select key binding',
+                          child: DropdownButton<int>(
+                            isExpanded: true,
+                            value: _selectedOptionIdx,
+                            items: [
+                              for (
+                                var i = 0;
+                                i < K743Layout.commonBindings.length;
+                                i++
+                              )
+                                DropdownMenuItem(
+                                  value: i,
+                                  child: Text(
+                                    K743Layout.commonBindings[i].label,
+                                  ),
+                                ),
+                            ],
+                            onChanged: (v) {
+                              if (v != null) {
+                                setState(() => _selectedOptionIdx = v);
+                              }
+                            },
+                          ),
                         ),
                       ),
                       FilterChip(

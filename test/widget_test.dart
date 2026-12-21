@@ -190,4 +190,75 @@ void main() {
       expect(find.byType(LicensePage), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'Meets WCAG text contrast and labeled tap target accessibility guidelines',
+    (WidgetTester tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final controller = StudioController();
+        addTearDown(controller.dispose);
+        await tester.runAsync(() => controller.connectSimulator());
+
+        await tester.pumpWidget(K743StudioApp(controller: controller));
+        await tester.pumpAndSettle();
+
+        // Screen Studio tab
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+
+        // Lighting tab: verify named brush swatches & read-only preview canvas
+        await tester.tap(find.text('Lighting'));
+        await tester.pumpAndSettle();
+        final redBrush = find.bySemanticsLabel('Red brush');
+        await tester.ensureVisible(redBrush);
+        await tester.pumpAndSettle();
+        expect(redBrush, findsOneWidget);
+
+        final customPreviewCanvas = find.byKey(
+          const ValueKey('custom_preview_keyboard'),
+        );
+        await tester.ensureVisible(customPreviewCanvas);
+        await tester.pumpAndSettle();
+        expect(
+          find.bySemanticsLabel('Custom animation preview (playing)'),
+          findsOneWidget,
+        );
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+
+        // Keymap tab
+        await tester.tap(find.text('Keymap'));
+        await tester.pumpAndSettle();
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+
+        // Settings tab + Factory Reset dialog
+        await tester.tap(find.text('Settings'));
+        await tester.pumpAndSettle();
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+
+        final resetBtn = find.text('Factory Reset Keyboard (cmd 0x11)');
+        await tester.ensureVisible(resetBtn);
+        await tester.tap(resetBtn);
+        await tester.pumpAndSettle();
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+
+        // Packets tab
+        await tester.tap(find.text('Packets'));
+        await tester.pumpAndSettle();
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      } finally {
+        handle.dispose();
+      }
+    },
+  );
 }

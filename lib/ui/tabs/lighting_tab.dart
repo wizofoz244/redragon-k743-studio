@@ -17,25 +17,27 @@ class LightingTab extends StatefulWidget {
 }
 
 class _LightingTabState extends State<LightingTab> {
-  static const List<int> _paletteSwatches = [
-    0xE53935,
-    0xFF6D00,
-    0xFFD600,
-    0x00E676,
-    0x00E5FF,
-    0x2979FF,
-    0xD500F9,
-    0xFFFFFF,
-    0x000000,
+  static const List<({int hex, String name})> _paletteSwatches = [
+    (hex: 0xE53935, name: 'Red'),
+    (hex: 0xFF6D00, name: 'Orange'),
+    (hex: 0xFFD600, name: 'Yellow'),
+    (hex: 0x00E676, name: 'Green'),
+    (hex: 0x00E5FF, name: 'Cyan'),
+    (hex: 0x2979FF, name: 'Blue'),
+    (hex: 0xD500F9, name: 'Purple'),
+    (hex: 0xFFFFFF, name: 'White'),
+    (hex: 0x000000, name: 'Off / Black'),
   ];
 
   final Stopwatch _clock = Stopwatch();
+  final ValueNotifier<double> _timeNotifier = ValueNotifier<double>(0.0);
   Timer? _previewTimer;
-  double _timeSeconds = 0.0;
   double _triggerNx = 0.5;
   double _triggerNy = 0.5;
   double? _lastTriggerSeconds;
+  bool _modePreviewPlaying = true;
   bool _customPreviewPlaying = true;
+  bool _didInitMotionPref = false;
 
   StudioController get controller => widget.controller;
 
@@ -46,32 +48,41 @@ class _LightingTabState extends State<LightingTab> {
     _previewTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
       if (!mounted) return;
       final led = controller.ledState;
-      // Skip unnecessary repaints on static modes unless custom preview is playing
       final isStaticHardwareMode =
           led.hwMode == 0 || led.hwMode == 1 || led.hwMode == 21;
-      if (isStaticHardwareMode && !_customPreviewPlaying) return;
-      setState(() {
-        _timeSeconds = _clock.elapsedMilliseconds / 1000.0;
-      });
+      final shouldAnimateMode = _modePreviewPlaying && !isStaticHardwareMode;
+      if (!shouldAnimateMode && !_customPreviewPlaying) return;
+      _timeNotifier.value = _clock.elapsedMilliseconds / 1000.0;
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_didInitMotionPref) {
+      _didInitMotionPref = true;
+      final reduceMotion = MediaQuery.disableAnimationsOf(context);
+      _modePreviewPlaying = !reduceMotion;
+      _customPreviewPlaying = !reduceMotion;
+    }
   }
 
   @override
   void dispose() {
     _previewTimer?.cancel();
     _clock.stop();
+    _timeNotifier.dispose();
     super.dispose();
   }
 
   void _onPreviewKeyTap(K743KeyDef key) {
     final cx = ((key.x1 + key.x2) / 2) / K743Layout.canvasWidth;
     final cy = ((key.y1 + key.y2) / 2) / K743Layout.canvasHeight;
-    setState(() {
-      _timeSeconds = _clock.elapsedMilliseconds / 1000.0;
-      _triggerNx = cx;
-      _triggerNy = cy;
-      _lastTriggerSeconds = _timeSeconds;
-    });
+    final nowSec = _clock.elapsedMilliseconds / 1000.0;
+    _triggerNx = cx;
+    _triggerNy = cy;
+    _lastTriggerSeconds = nowSec;
+    _timeNotifier.value = nowSec;
   }
 
   @override
@@ -91,20 +102,33 @@ class _LightingTabState extends State<LightingTab> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      const Icon(Icons.light_mode, color: Color(0xFFE53935)),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: Text(
-                          'Hardware Lighting Mode',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.light_mode,
+                            color: Color(0xFFE53935),
                           ),
-                        ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Semantics(
+                              header: true,
+                              child: const Text(
+                                'Hardware Lighting Mode',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 8),
                       FilledButton.icon(
                         onPressed:
                             controller.isConnected && !controller.isIoBusy
@@ -134,42 +158,52 @@ class _LightingTabState extends State<LightingTab> {
                     spacing: 24,
                     runSpacing: 12,
                     children: [
-                      SizedBox(
-                        width: 260,
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 260),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text('Brightness: ${led.brightnessLevel}/5'),
-                            Slider(
-                              value: led.brightnessLevel.toDouble(),
-                              min: 0,
-                              max: 5,
-                              divisions: 5,
-                              onChanged: activeMode.hasBrightness
-                                  ? (v) => controller.updateLedDraft(
-                                      brightnessLevel: v.round(),
-                                    )
-                                  : null,
+                            Semantics(
+                              label: 'Brightness',
+                              child: Slider(
+                                value: led.brightnessLevel.toDouble(),
+                                min: 0,
+                                max: 5,
+                                divisions: 5,
+                                semanticFormatterCallback: (v) =>
+                                    '${v.round()} of 5',
+                                onChanged: activeMode.hasBrightness
+                                    ? (v) => controller.updateLedDraft(
+                                        brightnessLevel: v.round(),
+                                      )
+                                    : null,
+                              ),
                             ),
                           ],
                         ),
                       ),
-                      SizedBox(
-                        width: 260,
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 260),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text('Speed: ${led.speedLevel + 1}/5'),
-                            Slider(
-                              value: led.speedLevel.toDouble(),
-                              min: 0,
-                              max: 4,
-                              divisions: 4,
-                              onChanged: activeMode.hasSpeed
-                                  ? (v) => controller.updateLedDraft(
-                                      speedLevel: v.round(),
-                                    )
-                                  : null,
+                            Semantics(
+                              label: 'Speed',
+                              child: Slider(
+                                value: led.speedLevel.toDouble(),
+                                min: 0,
+                                max: 4,
+                                divisions: 4,
+                                semanticFormatterCallback: (v) =>
+                                    '${v.round() + 1} of 5',
+                                onChanged: activeMode.hasSpeed
+                                    ? (v) => controller.updateLedDraft(
+                                        speedLevel: v.round(),
+                                      )
+                                    : null,
+                              ),
                             ),
                           ],
                         ),
@@ -205,25 +239,27 @@ class _LightingTabState extends State<LightingTab> {
                                     label: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Container(
-                                          width: 12,
-                                          height: 12,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            border: Border.all(
-                                              color: Colors.white54,
-                                              width: 1,
-                                            ),
-                                            gradient: const SweepGradient(
-                                              colors: [
-                                                Color(0xFFFF0000),
-                                                Color(0xFFFFFF00),
-                                                Color(0xFF00FF00),
-                                                Color(0xFF00FFFF),
-                                                Color(0xFF0080FF),
-                                                Color(0xFFFF00FF),
-                                                Color(0xFFFF0000),
-                                              ],
+                                        ExcludeSemantics(
+                                          child: Container(
+                                            width: 12,
+                                            height: 12,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              border: Border.all(
+                                                color: Colors.white54,
+                                                width: 1,
+                                              ),
+                                              gradient: const SweepGradient(
+                                                colors: [
+                                                  Color(0xFFFF0000),
+                                                  Color(0xFFFFFF00),
+                                                  Color(0xFF00FF00),
+                                                  Color(0xFF00FFFF),
+                                                  Color(0xFF0080FF),
+                                                  Color(0xFFFF00FF),
+                                                  Color(0xFFFF0000),
+                                                ],
+                                              ),
                                             ),
                                           ),
                                         ),
@@ -256,20 +292,30 @@ class _LightingTabState extends State<LightingTab> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      const Icon(Icons.palette, color: Color(0xFF4DD0E1)),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: Text(
-                          'Per-Key Custom RGB Painter · Self-Define (Mode 21)',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.palette, color: Color(0xFF4DD0E1)),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Semantics(
+                              header: true,
+                              child: const Text(
+                                'Per-Key Custom RGB Painter · Self-Define (Mode 21)',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
                       ),
-                      const SizedBox(width: 8),
                       FilledButton.icon(
                         onPressed:
                             controller.isConnected && !controller.isIoBusy
@@ -282,32 +328,20 @@ class _LightingTabState extends State<LightingTab> {
                   ),
                   const SizedBox(height: 12),
                   Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
+                    spacing: 6,
+                    runSpacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       const Text('Brush:'),
-                      for (final hex in _paletteSwatches)
-                        InkWell(
-                          onTap: () => controller.setSelectedPaintColor(hex),
-                          child: Container(
-                            width: 26,
-                            height: 26,
-                            decoration: BoxDecoration(
-                              color: Color(0xFF000000 | hex),
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: controller.selectedPaintColor == hex
-                                    ? Colors.white
-                                    : Colors.white24,
-                                width: controller.selectedPaintColor == hex
-                                    ? 2.5
-                                    : 1,
-                              ),
-                            ),
-                          ),
+                      for (final swatch in _paletteSwatches)
+                        _BrushSwatch(
+                          hex: swatch.hex,
+                          name: swatch.name,
+                          selected: controller.selectedPaintColor == swatch.hex,
+                          onTap: () =>
+                              controller.setSelectedPaintColor(swatch.hex),
                         ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 8),
                       OutlinedButton(
                         onPressed: () => controller.applyPerKeyPreset('gaming'),
                         child: const Text('Gaming WASD'),
@@ -332,6 +366,7 @@ class _LightingTabState extends State<LightingTab> {
                     width: double.infinity,
                     height: 300,
                     child: KeyboardCanvas(
+                      semanticLabel: 'Per-key RGB painter keyboard',
                       keyColors: controller.perKeyColors,
                       onKeyTap: (k) => controller.paintKey(k.matrixIndex),
                       onKeyDragEnter: (k) => controller.paintKey(k.matrixIndex),
@@ -362,17 +397,30 @@ class _LightingTabState extends State<LightingTab> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                const Icon(Icons.animation, color: Color(0xFFFFB74D)),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'Custom Live Animation Stream (Self-Define)',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.animation, color: Color(0xFFFFB74D)),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Semantics(
+                        header: true,
+                        child: const Text(
+                          'Custom Live Animation Stream (Self-Define)',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
                 OutlinedButton.icon(
                   onPressed: () => setState(
                     () => _customPreviewPlaying = !_customPreviewPlaying,
@@ -385,7 +433,6 @@ class _LightingTabState extends State<LightingTab> {
                     _customPreviewPlaying ? 'Pause Preview' : 'Play Preview',
                   ),
                 ),
-                const SizedBox(width: 8),
                 FilledButton.icon(
                   onPressed: !controller.isConnected
                       ? null
@@ -438,18 +485,23 @@ class _LightingTabState extends State<LightingTab> {
               _buildKeyframeBuilder(),
             ],
             const SizedBox(height: 12),
-            SizedBox(
-              width: 320,
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('Frame Rate: ${fps.toStringAsFixed(1)} FPS'),
-                  Slider(
-                    value: fps,
-                    min: 0.5,
-                    max: maxFps,
-                    divisions: ((maxFps - 0.5) * 2).round().clamp(1, 39),
-                    onChanged: controller.setCustomPatternFps,
+                  Semantics(
+                    label: 'Custom animation frame rate',
+                    child: Slider(
+                      value: fps,
+                      min: 0.5,
+                      max: maxFps,
+                      divisions: ((maxFps - 0.5) * 2).round().clamp(1, 39),
+                      semanticFormatterCallback: (v) =>
+                          '${v.toStringAsFixed(1)} frames per second',
+                      onChanged: controller.setCustomPatternFps,
+                    ),
                   ),
                 ],
               ),
@@ -463,28 +515,6 @@ class _LightingTabState extends State<LightingTab> {
   }
 
   Widget _buildCustomPatternPreview(double fps) {
-    final t = _customPreviewPlaying ? _timeSeconds : 0.0;
-    final raw =
-        controller.customPatternId == LedEffectSimulator.customKeyframesId
-        ? LedEffectSimulator.sampleKeyframeSequence(
-            keyframes: controller.customKeyframes,
-            timeSeconds: t,
-            stepRateHz: controller.interpolateKeyframes ? 0.5 : fps,
-            interpolate: controller.interpolateKeyframes,
-          )
-        : LedEffectSimulator.sampleCustomPattern(
-            patternId: controller.customPatternId,
-            timeSeconds: t,
-          );
-    final calibrated = {
-      for (final e in raw.entries)
-        e.key: K743Protocol.calibrateRgb24(
-          e.value,
-          rGain: controller.rGain,
-          gGain: controller.gGain,
-          bGain: controller.bGain,
-        ),
-    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -496,7 +526,41 @@ class _LightingTabState extends State<LightingTab> {
         SizedBox(
           width: double.infinity,
           height: 220,
-          child: KeyboardCanvas(keyColors: calibrated, onKeyTap: (_) {}),
+          child: ValueListenableBuilder<double>(
+            valueListenable: _timeNotifier,
+            builder: (context, timeSeconds, _) {
+              final t = _customPreviewPlaying ? timeSeconds : 0.0;
+              final raw =
+                  controller.customPatternId ==
+                      LedEffectSimulator.customKeyframesId
+                  ? LedEffectSimulator.sampleKeyframeSequence(
+                      keyframes: controller.customKeyframes,
+                      timeSeconds: t,
+                      stepRateHz: controller.interpolateKeyframes ? 0.5 : fps,
+                      interpolate: controller.interpolateKeyframes,
+                    )
+                  : LedEffectSimulator.sampleCustomPattern(
+                      patternId: controller.customPatternId,
+                      timeSeconds: t,
+                    );
+              final calibrated = {
+                for (final e in raw.entries)
+                  e.key: K743Protocol.calibrateRgb24(
+                    e.value,
+                    rGain: controller.rGain,
+                    gGain: controller.gGain,
+                    bGain: controller.bGain,
+                  ),
+              };
+              return KeyboardCanvas(
+                key: const ValueKey('custom_preview_keyboard'),
+                keyColors: calibrated,
+                onKeyTap: null,
+                semanticLabel:
+                    'Custom animation preview (${_customPreviewPlaying ? "playing" : "paused"})',
+              );
+            },
+          ),
         ),
       ],
     );
@@ -575,33 +639,43 @@ class _LightingTabState extends State<LightingTab> {
   }
 
   Widget _buildModePreview(K743LedMode activeMode, K743LedState led) {
-    final previewColors = LedEffectSimulator.sampleFrame(
-      hwMode: led.hwMode,
-      timeSeconds: _timeSeconds,
-      brightnessLevel: led.brightnessLevel,
-      speedLevel: led.speedLevel,
-      colorSlot: led.colorSlot,
-      paletteColors: controller.paletteColors,
-      rGain: controller.rGain,
-      gGain: controller.gGain,
-      bGain: controller.bGain,
-      perKeyColors: controller.perKeyColors,
-      triggerNx: _triggerNx,
-      triggerNy: _triggerNy,
-      lastTriggerSeconds: _lastTriggerSeconds,
-    );
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        Wrap(
+          spacing: 10,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Icon(Icons.visibility, size: 16, color: Color(0xFF4DD0E1)),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                'Simulated Mode Preview: ${activeMode.name} (software approximation · tap keys for reactive modes)',
-                style: const TextStyle(fontSize: 12.5, color: Colors.white70),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.visibility,
+                  size: 16,
+                  color: Color(0xFF4DD0E1),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    'Simulated Mode Preview: ${activeMode.name} (software approximation · tap keys for reactive modes)',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: Colors.white70,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            OutlinedButton.icon(
+              onPressed: () =>
+                  setState(() => _modePreviewPlaying = !_modePreviewPlaying),
+              icon: Icon(
+                _modePreviewPlaying ? Icons.pause : Icons.play_arrow,
+                size: 16,
+              ),
+              label: Text(
+                _modePreviewPlaying ? 'Pause Preview' : 'Play Preview',
               ),
             ),
           ],
@@ -610,10 +684,31 @@ class _LightingTabState extends State<LightingTab> {
         SizedBox(
           width: double.infinity,
           height: 220,
-          child: KeyboardCanvas(
-            key: const ValueKey('mode_preview_keyboard'),
-            keyColors: previewColors,
-            onKeyTap: _onPreviewKeyTap,
+          child: ValueListenableBuilder<double>(
+            valueListenable: _timeNotifier,
+            builder: (context, timeSeconds, _) {
+              final previewColors = LedEffectSimulator.sampleFrame(
+                hwMode: led.hwMode,
+                timeSeconds: _modePreviewPlaying ? timeSeconds : 0.0,
+                brightnessLevel: led.brightnessLevel,
+                speedLevel: led.speedLevel,
+                colorSlot: led.colorSlot,
+                paletteColors: controller.paletteColors,
+                rGain: controller.rGain,
+                gGain: controller.gGain,
+                bGain: controller.bGain,
+                perKeyColors: controller.perKeyColors,
+                triggerNx: _triggerNx,
+                triggerNy: _triggerNy,
+                lastTriggerSeconds: _lastTriggerSeconds,
+              );
+              return KeyboardCanvas(
+                key: const ValueKey('mode_preview_keyboard'),
+                semanticLabel: 'Simulated mode preview: ${activeMode.name}',
+                keyColors: previewColors,
+                onKeyTap: _onPreviewKeyTap,
+              );
+            },
           ),
         ),
       ],
@@ -626,27 +721,36 @@ class _LightingTabState extends State<LightingTab> {
     required int rgb24,
   }) {
     final slotColor = Color(0xFF000000 | rgb24);
-    return ChoiceChip(
-      key: ValueKey('color_slot_chip_$index'),
-      label: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            key: ValueKey('color_slot_swatch_$index'),
-            width: 12,
-            height: 12,
-            decoration: BoxDecoration(
-              color: slotColor,
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white54, width: 1),
+    final hex = (rgb24 & 0xFFFFFF)
+        .toRadixString(16)
+        .padLeft(6, '0')
+        .toUpperCase();
+    return Semantics(
+      label: 'Color slot ${index + 1}, #$hex',
+      child: ChoiceChip(
+        key: ValueKey('color_slot_chip_$index'),
+        label: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ExcludeSemantics(
+              child: Container(
+                key: ValueKey('color_slot_swatch_$index'),
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: slotColor,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white54, width: 1),
+                ),
+              ),
             ),
-          ),
-          const SizedBox(width: 6),
-          Text('${index + 1}'),
-        ],
+            const SizedBox(width: 6),
+            Text('${index + 1}'),
+          ],
+        ),
+        selected: selected,
+        onSelected: (_) => controller.updateLedDraft(colorSlot: index),
       ),
-      selected: selected,
-      onSelected: (_) => controller.updateLedDraft(colorSlot: index),
     );
   }
 
@@ -667,17 +771,30 @@ class _LightingTabState extends State<LightingTab> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                const Icon(Icons.tonality, color: Colors.white),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'White-Balance Calibration (Per-Channel RGB Gain)',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.tonality, color: Colors.white),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Semantics(
+                        header: true,
+                        child: const Text(
+                          'White-Balance Calibration (Per-Channel RGB Gain)',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
                 FilledButton.tonalIcon(
                   onPressed: controller.isConnected && !controller.isIoBusy
                       ? controller.uploadCalibratedPalette
@@ -698,53 +815,71 @@ class _LightingTabState extends State<LightingTab> {
               runSpacing: 10,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                SizedBox(
-                  width: 220,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 220),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text('Red Gain: ${(controller.rGain * 100).round()}%'),
-                      Slider(
-                        activeColor: const Color(0xFFE53935),
-                        value: controller.rGain,
-                        min: 0.4,
-                        max: 1.0,
-                        divisions: 60,
-                        onChanged: (v) => controller.setWhiteBalance(rGain: v),
+                      Semantics(
+                        label: 'Red Gain',
+                        child: Slider(
+                          activeColor: const Color(0xFFE53935),
+                          value: controller.rGain,
+                          min: 0.4,
+                          max: 1.0,
+                          divisions: 60,
+                          semanticFormatterCallback: (v) =>
+                              '${(v * 100).round()} percent',
+                          onChanged: (v) =>
+                              controller.setWhiteBalance(rGain: v),
+                        ),
                       ),
                     ],
                   ),
                 ),
-                SizedBox(
-                  width: 220,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 220),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text('Green Gain: ${(controller.gGain * 100).round()}%'),
-                      Slider(
-                        activeColor: const Color(0xFF00E676),
-                        value: controller.gGain,
-                        min: 0.4,
-                        max: 1.0,
-                        divisions: 60,
-                        onChanged: (v) => controller.setWhiteBalance(gGain: v),
+                      Semantics(
+                        label: 'Green Gain',
+                        child: Slider(
+                          activeColor: const Color(0xFF00E676),
+                          value: controller.gGain,
+                          min: 0.4,
+                          max: 1.0,
+                          divisions: 60,
+                          semanticFormatterCallback: (v) =>
+                              '${(v * 100).round()} percent',
+                          onChanged: (v) =>
+                              controller.setWhiteBalance(gGain: v),
+                        ),
                       ),
                     ],
                   ),
                 ),
-                SizedBox(
-                  width: 220,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 220),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text('Blue Gain: ${(controller.bGain * 100).round()}%'),
-                      Slider(
-                        activeColor: const Color(0xFF2979FF),
-                        value: controller.bGain,
-                        min: 0.4,
-                        max: 1.0,
-                        divisions: 60,
-                        onChanged: (v) => controller.setWhiteBalance(bGain: v),
+                      Semantics(
+                        label: 'Blue Gain',
+                        child: Slider(
+                          activeColor: const Color(0xFF2979FF),
+                          value: controller.bGain,
+                          min: 0.4,
+                          max: 1.0,
+                          divisions: 60,
+                          semanticFormatterCallback: (v) =>
+                              '${(v * 100).round()} percent',
+                          onChanged: (v) =>
+                              controller.setWhiteBalance(bGain: v),
+                        ),
                       ),
                     ],
                   ),
@@ -755,13 +890,15 @@ class _LightingTabState extends State<LightingTab> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Container(
-                          width: 24,
-                          height: 24,
-                          decoration: BoxDecoration(
-                            color: Color(0xFF000000 | calWhite),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: Colors.white38),
+                        ExcludeSemantics(
+                          child: Container(
+                            width: 24,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              color: Color(0xFF000000 | calWhite),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: Colors.white38),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -793,6 +930,84 @@ class _LightingTabState extends State<LightingTab> {
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BrushSwatch extends StatefulWidget {
+  const _BrushSwatch({
+    required this.hex,
+    required this.name,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final int hex;
+  final String name;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_BrushSwatch> createState() => _BrushSwatchState();
+}
+
+class _BrushSwatchState extends State<_BrushSwatch> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Color(0xFF000000 | widget.hex);
+    final checkColor = color.computeLuminance() > 0.35
+        ? Colors.black
+        : Colors.white;
+
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      label: '${widget.name} brush',
+      excludeSemantics: true,
+      child: Tooltip(
+        message: widget.name,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: widget.onTap,
+            onFocusChange: (focused) {
+              if (_focused != focused) setState(() => _focused = focused);
+            },
+            child: Container(
+              width: 44,
+              height: 44,
+              alignment: Alignment.center,
+              decoration: _focused
+                  ? BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: const Color(0xFF4DD0E1),
+                        width: 2.5,
+                      ),
+                    )
+                  : null,
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: color,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: widget.selected ? Colors.white : Colors.white38,
+                    width: widget.selected ? 2.5 : 1.2,
+                  ),
+                ),
+                child: widget.selected
+                    ? Icon(Icons.check, size: 16, color: checkColor)
+                    : null,
+              ),
+            ),
+          ),
         ),
       ),
     );
