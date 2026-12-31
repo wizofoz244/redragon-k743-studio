@@ -20,6 +20,7 @@ const int _openExisting = 3;
 const int _fileFlagOverlapped = 0x40000000;
 const int _invalidHandleValue = -1;
 const int _errorIoPending = 997;
+const int _statusPending = 0x00000103;
 const int _waitObject0 = 0;
 const int _infinite = 0xFFFFFFFF;
 const int _maxDeviceDetailBytes = 65536;
@@ -201,7 +202,8 @@ class WindowsFfiHidTransport implements K743Transport {
       0,
       Uint8List(0),
       'Connected (${isWireless24g ? "2.4GHz Wireless" : "Wired"}): $_deviceName '
-      '(VID=0x258A, PID=0x${_productId.toRadixString(16).toUpperCase()})',
+      '(VID=0x258A, PID=0x${_productId.toRadixString(16).toUpperCase()}, '
+      'in=${match.inputLen}B out=${match.outputLen}B feat=${match.featureLen}B)',
     );
   }
 
@@ -248,14 +250,19 @@ class WindowsFfiHidTransport implements K743Transport {
             _inputController.add(msg);
           }
         }
-      } else if (msg == 'DISCONNECTED') {
+      } else if (msg is String && msg.startsWith('DISCONNECTED')) {
         if (isConnected) {
+          final reason = msg.contains(':')
+              ? msg.substring(msg.indexOf(':') + 1).trim()
+              : '';
           _record(
             HidPacketDirection.rx,
             HidPacketKind.info,
             0,
             Uint8List(0),
-            'USB HID device disconnected',
+            reason.isNotEmpty
+                ? 'USB HID device disconnected ($reason)'
+                : 'USB HID device disconnected',
           );
           unawaited(disconnect().catchError((Object _) {}));
           onUnexpectedDisconnect?.call();
@@ -512,16 +519,18 @@ void _win32ReadLoop(_ReadIsolateArgs args) {
   try {
     handle = _openHandle(args.devicePath, overlapped: true);
     if (handle == _invalidHandleValue) {
+      final err = _getLastError();
       if (_waitForSingleObject(args.cancelEventHandle, 0) != _waitObject0) {
-        args.sendPort.send('DISCONNECTED');
+        args.sendPort.send('DISCONNECTED:reader openHandle failed (err=$err)');
       }
       return;
     }
 
     readEvent = _createEventW(nullptr, 1, 0, nullptr);
     if (readEvent == 0) {
+      final err = _getLastError();
       if (_waitForSingleObject(args.cancelEventHandle, 0) != _waitObject0) {
-        args.sendPort.send('DISCONNECTED');
+        args.sendPort.send('DISCONNECTED:CreateEventW failed (err=$err)');
       }
       return;
     }
@@ -551,12 +560,29 @@ void _win32ReadLoop(_ReadIsolateArgs args) {
         handle,
         buf,
         len,
-        bytesReadPtr,
+        nullptr,
         overlappedPtr.cast<Void>(),
       );
-      if (ok == 0) {
+      if (ok != 0) {
+        final gorOk = _getOverlappedResult(
+          handle,
+          overlappedPtr.cast<Void>(),
+          bytesReadPtr,
+          0,
+        );
+        if (gorOk == 0) {
+          bytesReadPtr.value = overlappedPtr.ref.internalHigh.clamp(0, len);
+        }
+      } else {
         final err = _getLastError();
-        if (err == _errorIoPending) {
+        final internalStatus = overlappedPtr.ref.internal & 0xFFFFFFFF;
+        final eventSignaled =
+            _waitForSingleObject(readEvent, 0) == _waitObject0;
+        final isPending =
+            err == _errorIoPending ||
+            internalStatus == _statusPending ||
+            eventSignaled;
+        if (isPending) {
           final waitRes = _waitForMultipleObjects(
             2,
             waitHandlesPtr,
@@ -568,12 +594,15 @@ void _win32ReadLoop(_ReadIsolateArgs args) {
               handle,
               overlappedPtr.cast<Void>(),
               bytesReadPtr,
-              0,
+              1,
             );
             if (gorOk == 0) {
+              final gorErr = _getLastError();
               if (_waitForSingleObject(args.cancelEventHandle, 0) !=
                   _waitObject0) {
-                args.sendPort.send('DISCONNECTED');
+                args.sendPort.send(
+                  'DISCONNECTED:GetOverlappedResult failed (err=$gorErr)',
+                );
               }
               break;
             }
@@ -589,6 +618,7 @@ void _win32ReadLoop(_ReadIsolateArgs args) {
             );
             break;
           } else {
+            final waitErr = _getLastError();
             _cancelIoEx(handle, overlappedPtr.cast<Void>());
             _getOverlappedResult(
               handle,
@@ -598,13 +628,17 @@ void _win32ReadLoop(_ReadIsolateArgs args) {
             );
             if (_waitForSingleObject(args.cancelEventHandle, 0) !=
                 _waitObject0) {
-              args.sendPort.send('DISCONNECTED');
+              args.sendPort.send(
+                'DISCONNECTED:WaitForMultipleObjects failed (res=$waitRes, err=$waitErr)',
+              );
             }
             break;
           }
         } else {
           if (_waitForSingleObject(args.cancelEventHandle, 0) != _waitObject0) {
-            args.sendPort.send('DISCONNECTED');
+            args.sendPort.send(
+              'DISCONNECTED:ReadFile failed (err=$err, status=0x${internalStatus.toRadixString(16)}, inLen=$len)',
+            );
           }
           break;
         }
@@ -778,6 +812,15 @@ _WinHidDeviceMatch? _inspectDevice(String path) {
     final isWireless = pid == K743Constants.wirelessProductId;
     var score = isWireless ? 10 : 20; // Prefer Wired if both are attached
     if (usage == K743Constants.hidUsagePrimary) score += 5;
+    if (caps.ref.inputReportByteLength > 0) score += 6;
+    if (isWireless &&
+        caps.ref.inputReportByteLength == K743Constants.wirelessReportLength) {
+      score += 4;
+    }
+    if (!isWireless &&
+        caps.ref.inputReportByteLength == K743Constants.inputReportLength) {
+      score += 4;
+    }
     if (isWireless &&
         caps.ref.outputReportByteLength == K743Constants.wirelessReportLength) {
       score += 4;
@@ -964,7 +1007,10 @@ final _cancelIoEx = _kernel32
       int Function(int, Pointer<Void>)
     >('CancelIoEx');
 final _getLastError = _kernel32
-    .lookupFunction<Uint32 Function(), int Function()>('GetLastError');
+    .lookupFunction<Uint32 Function(), int Function()>(
+      'GetLastError',
+      isLeaf: true,
+    );
 
 final _hidDGetHidGuid = _hidDll
     .lookupFunction<
